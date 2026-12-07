@@ -831,6 +831,20 @@ export function getGeminiKey(): string {
   }
 }
 
+export function getGeminiModel(): string {
+  try {
+    const raw = localStorage.getItem('v3_settings');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.geminiModel === 'string') {
+      return parsed.geminiModel.trim();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 export function getAiProxyUrl(): string {
   try {
     const raw = localStorage.getItem('v3_settings');

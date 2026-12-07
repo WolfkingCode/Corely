@@ -327,10 +327,19 @@ const CANDIDATE_MODELS = [
   'gemini-3.7-flash'
 ];
 
+// The model the user typed in Settings (if any) is tried first; the fixed list stays as the fallback.
+function normalizeGeminiModel(value) {
+  if (typeof value !== 'string') return '';
+  const m = value.trim().replace(/^models\//, '');
+  return m && m.length <= 100 && /^[A-Za-z0-9._-]+$/.test(m) ? m : '';
+}
+
 async function generateWithRetryAndFallback(ai, params) {
   let lastError = null;
+  const preferredModel = normalizeGeminiModel(params && params.preferredModel);
+  const modelsToTry = preferredModel ? [preferredModel, ...CANDIDATE_MODELS.filter((m) => m !== preferredModel)] : CANDIDATE_MODELS;
 
-  for (const model of CANDIDATE_MODELS) {
+  for (const model of modelsToTry) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await ai.models.generateContent({
@@ -447,6 +456,27 @@ function applyAiProxy(proxyUrl) {
   currentAiProxyUrl = normalized;
 }
 
+// A plain http:// AI server is only accepted when it is on this computer or the local network,
+// because the API key travels in the request headers and would otherwise cross the internet unencrypted.
+function isLocalOrPrivateHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1' || h.endsWith('.localhost')) return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
+function assertAiBaseUrlAllowed(base) {
+  if (base.protocol === 'https:') return;
+  if (base.protocol === 'http:') {
+    if (isLocalOrPrivateHost(base.hostname)) return;
+    throw new Error('آدرس سرور با http:// فقط برای سرور روی همین کامپیوتر یا شبکه‌ی خانگی مجاز است. برای سرور اینترنتی از https:// استفاده کن تا کلید API بدون رمزگذاری ارسال نشود.');
+  }
+  throw new Error('Base URL باید با http یا https شروع شود.');
+}
+
 async function withAiProxyFallback(proxyUrl, fn) {
   applyAiProxy(proxyUrl);
 
@@ -456,16 +486,12 @@ async function withAiProxyFallback(proxyUrl, fn) {
     const hasProxy = typeof proxyUrl === 'string' && proxyUrl.trim().length > 0;
     const errText = String(error?.message || '');
     const causeCode = String(error?.cause?.code || '');
-    const isProxyConnError =
-      errText.includes('ECONNREFUSED') ||
-      causeCode.includes('ECONNREFUSED') ||
-      causeCode === 'ECONNRESET' ||
-      causeCode === 'ENOTFOUND' ||
-      causeCode === 'ETIMEDOUT';
+    const proxyRefused = errText.includes('ECONNREFUSED') || causeCode.includes('ECONNREFUSED');
 
-    if (hasProxy && isProxyConnError) {
-      applyAiProxy('');
-      return await fn();
+    // The proxy is switched on but nothing is listening on it (for example v2rayN is closed).
+    // Do NOT silently retry without the proxy: the request would leave this computer directly.
+    if (hasProxy && proxyRefused) {
+      throw new Error('پروکسی برنامه روشن است ولی به آن وصل نشد. برنامه‌ی وی‌پی‌ان (مثلا v2rayN) را باز کن، یا «پروکسی برنامه» را در تنظیمات (تب عمومی) خاموش کن.');
     }
 
     throw error;
@@ -510,6 +536,63 @@ function getIconPath() {
     : path.join(__dirname, '..', 'build', 'icon.ico');
 }
 
+// Really leaving the app (tray > Exit, or closing the window when there is no tray). If the Thumbnail Creator has work that is not
+// saved yet and auto-save is off, ask first: save / don't save / cancel. Hiding the window to the tray does NOT go through here.
+let quitCheckBusy = false;
+async function requestQuit() {
+  if (quitCheckBusy) return;
+  quitCheckBusy = true;
+  try {
+    const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+    if (wc && !wc.isDestroyed()) {
+      let state = null;
+      try {
+        state = await wc.executeJavaScript('window.__corelyThumbQuitState ? window.__corelyThumbQuitState() : null');
+      } catch {
+        state = null;
+      }
+      if (state && state.pending) {
+        let saveOk = true;
+        if (state.autosave) {
+          try { saveOk = (await wc.executeJavaScript('window.__corelyThumbSave()')) !== false; } catch { saveOk = false; }
+        } else {
+          if (!mainWindow.isVisible()) mainWindow.show();
+          mainWindow.focus();
+          const isFa = (await getUiLanguage(wc)) === 'fa';
+          const { response } = await dialog.showMessageBox(mainWindow, {
+            type: 'question',
+            buttons: isFa ? ['سیو کن', 'سیو نکن', 'انصراف (برگرد)'] : ['Save', "Don't save", 'Cancel'],
+            defaultId: 0,
+            cancelId: 2,
+            title: 'Corely',
+            message: isFa ? 'می‌خوای تامنیل رو سیو کنی یا نه؟' : 'Do you want to save the thumbnail?',
+            detail: isFa ? 'تغییرهای تامنیل کریتور هنوز ذخیره نشدن.' : 'Your Thumbnail Creator changes are not saved yet.'
+          });
+          if (response === 2) return;
+          if (response === 0) {
+            try { saveOk = (await wc.executeJavaScript('window.__corelyThumbSave()')) !== false; } catch { saveOk = false; }
+          }
+        }
+        if (!saveOk) {
+          // never throw the work away silently
+          const isFa = (await getUiLanguage(wc)) === 'fa';
+          await dialog.showMessageBox(mainWindow, {
+            type: 'warning',
+            buttons: ['OK'],
+            title: 'Corely',
+            message: isFa ? 'تامنیل سیو نشد؛ اپ بسته نمی‌شه.' : 'The thumbnail could not be saved; the app stays open.'
+          });
+          return;
+        }
+      }
+    }
+    isQuitting = true;
+    app.quit();
+  } finally {
+    quitCheckBusy = false;
+  }
+}
+
 async function refreshTrayMenu() {
   if (!trayIcon || trayIcon.isDestroyed()) return;
   const lang = (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed())
@@ -532,8 +615,7 @@ async function refreshTrayMenu() {
     {
       label: isFa ? 'خروج' : 'Exit',
       click: () => {
-        isQuitting = true;
-        app.quit();
+        requestQuit().catch(() => { isQuitting = true; app.quit(); });
       }
     }
   ]);
@@ -983,7 +1065,8 @@ function createWindow() {
         mainWindow.hide();
         refreshTrayMenu().catch(() => {});
       } else {
-        isQuitting = true;
+        event.preventDefault();
+        requestQuit().catch(() => { isQuitting = true; app.quit(); });
       }
     }
   });
@@ -1118,9 +1201,7 @@ async function openAiCompatibleChat(payload) {
   } catch {
     throw new Error('Base URL معتبر نیست. نمونه: https://api.example.com/v1');
   }
-  if (base.protocol !== 'https:' && base.protocol !== 'http:') {
-    throw new Error('Base URL باید با http یا https شروع شود.');
-  }
+  assertAiBaseUrlAllowed(base);
   const endpoint = base.toString().replace(/\/+$/, '') + '/chat/completions';
 
   const messages = [
@@ -1235,9 +1316,7 @@ async function listOpenAiModels(payload) {
   } catch {
     throw new Error('Base URL معتبر نیست.');
   }
-  if (base.protocol !== 'https:' && base.protocol !== 'http:') {
-    throw new Error('Base URL باید با http یا https شروع شود.');
-  }
+  assertAiBaseUrlAllowed(base);
   const endpoint = base.toString().replace(/\/+$/, '') + '/models';
   const response = await fetch(endpoint, {
     method: 'GET',
@@ -1284,7 +1363,7 @@ secureHandle('ai:chat', async (_event, payload) => {
   }
 
   const { GoogleGenAI } = await loadGenAI();
-  const { prompt, contextData, model, style, history, previousFunctionCalls, functionResponses, geminiApiKey, aiProxyUrl } = payload || {};
+  const { prompt, contextData, model, style, history, previousFunctionCalls, functionResponses, geminiApiKey, geminiModel, aiProxyUrl } = payload || {};
 
   if (!geminiApiKey) {
     throw new Error('کلید API تنظیم نشده است. آن را در تنظیمات اپ وارد کنید.');
@@ -1412,6 +1491,7 @@ ${prompt}`;
       });
 
       const response = await generateWithRetryAndFallback(ai, {
+        preferredModel: geminiModel,
         contents: contents,
         config: {
           systemInstruction,
@@ -1425,6 +1505,7 @@ ${prompt}`;
 
     // Initial user turn with function calling declarations available
     const response = await generateWithRetryAndFallback(ai, {
+      preferredModel: geminiModel,
       contents: contents,
       config: {
         systemInstruction,
@@ -1465,9 +1546,7 @@ async function openAiGenerateRoutineSuggestions(payload) {
   } catch {
     throw new Error('Base URL معتبر نیست. نمونه: https://api.example.com/v1');
   }
-  if (base.protocol !== 'https:' && base.protocol !== 'http:') {
-    throw new Error('Base URL باید با http یا https شروع شود.');
-  }
+  assertAiBaseUrlAllowed(base);
   const endpoint = base.toString().replace(/\/+$/, '') + '/chat/completions';
 
   const promptText = `لطفاً برای کاربری با مشخصات زیر، بین ۶ تا ۱۲ مورد «روال ثابت روزانه» (Fixed Daily Habits/Routines) پیشنهاد بده:
@@ -1577,6 +1656,82 @@ async function openAiGenerateRoutineSuggestions(payload) {
   return { suggestions };
 }
 
+// Generic one-shot AI call (optional picture, custom instruction). Used by the Thumbnail Creator.
+secureHandle('ai:generate', async (_event, payload) => {
+  const p = payload || {};
+  const prompt = typeof p.prompt === 'string' ? p.prompt.slice(0, 8000) : '';
+  const system = typeof p.system === 'string' ? p.system.slice(0, 6000) : '';
+  const image = typeof p.imageDataUrl === 'string' ? p.imageDataUrl : '';
+  if (!prompt) throw new Error('متن درخواست خالی است.');
+  let mime = '';
+  let b64 = '';
+  if (image) {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(image);
+    if (!m || m[2].length > 8 * 1024 * 1024) throw new Error('تصویر نامعتبر یا خیلی بزرگ است.');
+    mime = m[1];
+    b64 = m[2];
+  }
+
+  if (p.aiProvider === 'openai') {
+    const { openaiBaseUrl, openaiApiKey, openaiModel } = p;
+    if (!openaiBaseUrl || !openaiApiKey || !openaiModel) {
+      throw new Error('تنظیمات سرویس هوش مصنوعی (Base URL، کلید و مدل) کامل نیست.');
+    }
+    let base;
+    try {
+      base = new URL(String(openaiBaseUrl).trim());
+    } catch {
+      throw new Error('Base URL معتبر نیست.');
+    }
+    assertAiBaseUrlAllowed(base);
+    const endpoint = base.toString().replace(/\/+$/, '') + '/chat/completions';
+    const userContent = image
+      ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image } }]
+      : prompt;
+    return await withAiProxyFallback(p.aiProxyUrl, async () => {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${String(openaiApiKey).trim()}` },
+        body: JSON.stringify({
+          model: String(openaiModel).trim(),
+          messages: [{ role: 'system', content: system || 'You are a helpful assistant.' }, { role: 'user', content: userContent }],
+          temperature: 0.6
+        }),
+        signal: AbortSignal.timeout(90000)
+      });
+      if (!response.ok) {
+        let bodyText = '';
+        try { bodyText = (await response.text()).slice(0, 300); } catch { /* ignore */ }
+        throw new Error(buildServiceHttpError(response.status, bodyText));
+      }
+      const data = await response.json();
+      const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      return { text: typeof text === 'string' ? text : '' };
+    });
+  }
+
+  const geminiApiKey = p.geminiApiKey;
+  if (!geminiApiKey) {
+    throw new Error('کلید API تنظیم نشده است. آن را در تنظیمات اپ وارد کنید.');
+  }
+  try {
+    const { GoogleGenAI } = await loadGenAI();
+    return await withAiProxyFallback(p.aiProxyUrl, async () => {
+      const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+      const parts = [{ text: prompt }];
+      if (image) parts.push({ inlineData: { mimeType: mime, data: b64 } });
+      const response = await generateWithRetryAndFallback(ai, {
+        contents: [{ role: 'user', parts }],
+        config: { systemInstruction: system || undefined, temperature: 0.6 }
+      });
+      return { text: response.text || '' };
+    });
+  } catch (error) {
+    console.error('[Electron IPC ai:generate] error:', error && error.message ? error.message : error);
+    throw new Error(formatGeminiErrorMessage(error));
+  }
+});
+
 secureHandle('ai:generate-routine-suggestions', async (_event, payload) => {
   if (payload && payload.aiProvider === 'openai') {
     try {
@@ -1588,7 +1743,7 @@ secureHandle('ai:generate-routine-suggestions', async (_event, payload) => {
   }
 
   const { GoogleGenAI, Type } = await loadGenAI();
-  const { role, wakeTime, sleepTime, priorities, geminiApiKey, aiProxyUrl } = payload || {};
+  const { role, wakeTime, sleepTime, priorities, geminiApiKey, geminiModel, aiProxyUrl } = payload || {};
 
   if (!geminiApiKey) {
     throw new Error('کلید API تنظیم نشده است. آن را در تنظیمات اپ وارد کنید.');
@@ -1612,6 +1767,7 @@ secureHandle('ai:generate-routine-suggestions', async (_event, payload) => {
 ۳. خروجی باید حتماً یک شیء JSON با کلید suggestions باشد که آرایه‌ای از ۶ تا ۱۲ رشته کوتاه متنی فارسی است.`;
 
     const response = await generateWithRetryAndFallback(ai, {
+      preferredModel: geminiModel,
       contents: promptText,
       config: {
         responseMimeType: 'application/json',
@@ -2674,6 +2830,166 @@ secureHandle('downloads:show-in-folder', async (_event, id) => {
   }
 });
 
+// ── Kick clip resolver ──
+// Finds the playable video address of a Kick clip for the Video Player panel.
+// Only https://kick.com clip links are accepted and only kick.com is contacted.
+const KICK_CLIP_ID_PATTERN = /clip_[A-Za-z0-9]{10,40}/;
+
+function parseKickClipLink(rawLink) {
+  if (typeof rawLink !== 'string' || rawLink.length > 500) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawLink.trim());
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol !== 'https:' || (host !== 'kick.com' && host !== 'www.kick.com')) return null;
+  const match = `${parsed.pathname} ${parsed.search}`.match(KICK_CLIP_ID_PATTERN);
+  return match ? match[0] : null;
+}
+
+function toHttpsUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function pathEndsWith(url, ext) {
+  try {
+    return new URL(url).pathname.toLowerCase().endsWith(ext);
+  } catch {
+    return false;
+  }
+}
+
+async function kickFetchText(url, accept) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await net.fetch(url, {
+      headers: { Accept: accept, 'Accept-Language': 'en-US,en;q=0.9' },
+      signal: controller.signal
+    });
+    const text = response.status === 200 ? (await response.text()).slice(0, 3000000) : '';
+    return { status: response.status, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildKickClipResult(clipId, clip, source) {
+  if (!clip || typeof clip !== 'object') return null;
+  const candidates = [clip.clip_url, clip.video_url, clip.download_url, clip.url]
+    .map(toHttpsUrl)
+    .filter(Boolean);
+  const mp4Url = candidates.find((u) => pathEndsWith(u, '.mp4')) || null;
+  const hlsUrl = candidates.find((u) => pathEndsWith(u, '.m3u8')) || null;
+  if (!mp4Url && !hlsUrl) return null;
+  const channelInfo = clip.channel && typeof clip.channel === 'object' ? clip.channel : {};
+  const channel = [channelInfo.username, channelInfo.slug, clip.channel_name].find((v) => typeof v === 'string' && v) || '';
+  return {
+    ok: true,
+    clipId,
+    source,
+    mp4Url,
+    hlsUrl,
+    title: typeof clip.title === 'string' ? clip.title.slice(0, 200) : '',
+    channel: String(channel).slice(0, 80),
+    thumbnail: toHttpsUrl(clip.thumbnail_url),
+    duration: typeof clip.duration === 'number' ? clip.duration : null
+  };
+}
+
+function findKickVideoUrlsInPage(html) {
+  const cleaned = html.replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/&amp;/g, '&');
+  const found = cleaned.match(/https:\/\/[^\s"'<>\\]+?\.(?:mp4|m3u8)(?:\?[^\s"'<>\\]*)?/gi) || [];
+  return found;
+}
+
+secureHandle('kick:resolve-clip', async (_event, link) => {
+  const clipId = parseKickClipLink(link);
+  if (!clipId) return { ok: false, error: 'invalid_link' };
+
+  let blocked = false;
+  let networkFailed = false;
+
+  try {
+    const res = await kickFetchText(`https://kick.com/api/v2/clips/${clipId}`, 'application/json');
+    if (res.status === 200) {
+      const data = JSON.parse(res.text);
+      const result = buildKickClipResult(clipId, data && (data.clip || data), 'api');
+      if (result) return result;
+    } else if (res.status === 404) {
+      return { ok: false, error: 'not_found' };
+    } else if (res.status === 403 || res.status === 429 || res.status === 503) {
+      blocked = true;
+    }
+  } catch {
+    networkFailed = true;
+  }
+
+  try {
+    const res = await kickFetchText(String(link).trim(), 'text/html');
+    if (res.status === 200) {
+      const urls = findKickVideoUrlsInPage(res.text).map(toHttpsUrl).filter(Boolean);
+      const result = buildKickClipResult(clipId, { video_url: urls.find((u) => pathEndsWith(u, '.m3u8')), clip_url: urls.find((u) => pathEndsWith(u, '.mp4')) }, 'page');
+      if (result) return result;
+    } else if (res.status === 404) {
+      return { ok: false, error: 'not_found' };
+    } else if (res.status === 403 || res.status === 429 || res.status === 503) {
+      blocked = true;
+    }
+    networkFailed = false;
+  } catch {
+    networkFailed = true;
+  }
+
+  if (blocked) return { ok: false, error: 'blocked' };
+  if (networkFailed) return { ok: false, error: 'network' };
+  return { ok: false, error: 'no_video_found' };
+});
+
+// Only the permissions the UI really uses are granted (notifications, copy to clipboard, fullscreen video).
+// Everything else (camera, microphone, location, USB, ...) is denied.
+function installPermissionGuards() {
+  try {
+    const { session } = require('electron');
+    const allowed = new Set(['notifications', 'clipboard-sanitized-write', 'fullscreen']);
+    session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
+      callback(allowed.has(permission));
+    });
+    session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed.has(permission));
+  } catch {}
+}
+
+// Lets the Video Player read HLS playlists/segments from remote media servers that do not send CORS headers.
+// Only media-type files are touched, and only when the request comes from the app itself.
+function installMediaCorsRelaxation() {
+  try {
+    const { session } = require('electron');
+    const mediaPath = /\.(?:m3u8|ts|m4s|mp4|m4v|aac|vtt)$/i;
+    session.defaultSession.webRequest.onHeadersReceived({ urls: ['https://*/*'] }, (details, callback) => {
+      try {
+        const fromApp = typeof details.referrer === 'string' && details.referrer.startsWith('app://corely');
+        const isMedia = mediaPath.test(new URL(details.url).pathname);
+        if (fromApp && isMedia && details.responseHeaders) {
+          const hasCors = Object.keys(details.responseHeaders).some((k) => k.toLowerCase() === 'access-control-allow-origin');
+          if (!hasCors) {
+            callback({ responseHeaders: { ...details.responseHeaders, 'Access-Control-Allow-Origin': ['*'] } });
+            return;
+          }
+        }
+      } catch {}
+      callback({});
+    });
+  } catch {}
+}
+
 app.on('before-quit', () => {
   for (const record of downloadsRegistry.values()) {
     if (record.status === 'downloading' || record.status === 'queued') {
@@ -2689,6 +3005,8 @@ app.on('before-quit', () => {
 
 app.whenReady().then(() => {
   loadLibraryRegistry();
+  installPermissionGuards();
+  installMediaCorsRelaxation();
 
   protocol.handle('app', async (request) => {
     try {

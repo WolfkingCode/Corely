@@ -33,6 +33,7 @@ import {
   NotePanel,
   IdeasPanel,
   EditAssetsPanel,
+  ThumbnailCreatorPanel,
   RoutinePanel,
   FinancePanel,
   DownloadManagerPanel,
@@ -232,6 +233,7 @@ export default function App() {
     ideas: t.ideas,
     idea: t.ideas,
     edit_assets: t.edit_assets,
+    thumbnail: t.thumbnail,
     routine: t.routine,
     week: t.routine,
     tasks: t.tasks,
@@ -448,6 +450,10 @@ export default function App() {
 
                   {activePanel === 'downloads' && (
                     <DownloadManagerPanel key="downloads" settings={settings} />
+                  )}
+
+                  {activePanel === 'thumbnail' && (
+                    <ThumbnailCreatorPanel key="thumbnail" settings={settings} />
                   )}
 
                   {activePanel === 'dns' && (

@@ -22,6 +22,20 @@ export interface LibraryEntry {
   parentName: string;
 }
 
+export type KickClipResolveResult =
+  | {
+      ok: true;
+      clipId: string;
+      source: 'api' | 'page';
+      mp4Url: string | null;
+      hlsUrl: string | null;
+      title: string;
+      channel: string;
+      thumbnail: string | null;
+      duration: number | null;
+    }
+  | { ok: false; error: 'invalid_link' | 'not_found' | 'blocked' | 'network' | 'no_video_found' | string };
+
 export interface DownloadProgressEvent {
   id: string;
   status: 'queued' | 'downloading' | 'paused' | 'completed' | 'error';
@@ -54,6 +68,9 @@ declare global {
         list(): Promise<any>;
         showInFolder(id: string): Promise<{ ok: boolean; error?: string } | any>;
         onProgress(cb: (data: DownloadProgressEvent) => void): () => void;
+      };
+      kick?: {
+        resolveClip(link: string): Promise<KickClipResolveResult>;
       };
       [key: string]: any;
     };

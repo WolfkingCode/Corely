@@ -10,7 +10,8 @@ contextBridge.exposeInMainWorld('corelyDesktop', {
   ai: {
     chat: (payload) => ipcRenderer.invoke('ai:chat', payload),
     generateRoutineSuggestions: (payload) => ipcRenderer.invoke('ai:generate-routine-suggestions', payload),
-    listModels: (payload) => ipcRenderer.invoke('ai:list-models', payload)
+    listModels: (payload) => ipcRenderer.invoke('ai:list-models', payload),
+    generate: (payload) => ipcRenderer.invoke('ai:generate', payload)
   },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
@@ -42,6 +43,9 @@ contextBridge.exposeInMainWorld('corelyDesktop', {
       ipcRenderer.on('downloads:progress', handler);
       return () => ipcRenderer.removeListener('downloads:progress', handler);
     }
+  },
+  kick: {
+    resolveClip: (link) => ipcRenderer.invoke('kick:resolve-clip', link)
   },
   isDesktop: true
 });

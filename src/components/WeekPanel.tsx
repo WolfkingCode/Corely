@@ -31,7 +31,7 @@ import {
   Circle 
 } from 'lucide-react';
 import { WeekExtras, WeekExtra, AppSettings } from '../types';
-import { DAYS_FA, DAYS_EN, getLocalDateKey, getShamsiParts, SHAMSI_MONTHS, getGeminiKey, getAiProxyUrl, getAiProviderConfig } from '../lib/utils';
+import { DAYS_FA, DAYS_EN, getLocalDateKey, getShamsiParts, SHAMSI_MONTHS, getGeminiKey, getGeminiModel, getAiProxyUrl, getAiProviderConfig } from '../lib/utils';
 import { isDesktopApp } from '../lib/notifications';
 import TimePicker from './TimePicker';
 
@@ -218,6 +218,7 @@ export default function WeekPanel({
             sleepTime: aiSleepTime,
             priorities: aiPriorities.trim(),
             geminiApiKey: apiKey,
+            geminiModel: getGeminiModel(),
             aiProxyUrl,
             aiProvider: cfg.provider,
             openaiBaseUrl: cfg.baseUrl,

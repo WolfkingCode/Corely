@@ -91,6 +91,17 @@ export default function IdeasPanel({
   const [statusFilter, setStatusFilter] = useState<number | 'all'>('all');
   const [visibleCount, setVisibleCount] = useState(30);
   const [activeIdeaId, setActiveIdeaId] = useState<number | null>(null);
+  const [confirmDeleteIdea, setConfirmDeleteIdea] = useState(false);
+
+  useEffect(() => {
+    setConfirmDeleteIdea(false);
+  }, [activeIdeaId]);
+
+  useEffect(() => {
+    if (!confirmDeleteIdea) return;
+    const timer = setTimeout(() => setConfirmDeleteIdea(false), 3500);
+    return () => clearTimeout(timer);
+  }, [confirmDeleteIdea]);
   const [editingTitleId, setEditingTitleId] = useState<number | null>(null);
 
   // Reset pagination on search or filter change
@@ -1134,15 +1145,18 @@ export default function IdeasPanel({
                 <button
                   type="button"
                   onClick={() => {
-                    if (confirm(isEn ? 'Are you sure you want to delete this idea?' : 'آیا از حذف این ایده مطمئن هستید؟')) {
-                      onDeleteIdea(activeIdea.id);
-                      setActiveIdeaId(null);
+                    if (!confirmDeleteIdea) {
+                      setConfirmDeleteIdea(true);
+                      return;
                     }
+                    onDeleteIdea(activeIdea.id);
+                    setConfirmDeleteIdea(false);
+                    setActiveIdeaId(null);
                   }}
                   className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-red-500 hover:bg-red-500/10 text-xs font-bold transition cursor-pointer press-feedback"
                 >
                   <Trash2 className="w-4 h-4" />
-                  <span>{isEn ? 'Delete Idea' : 'حذف ایده'}</span>
+                  <span>{confirmDeleteIdea ? (isEn ? 'Click again to delete' : 'مطمئنی؟ دوباره بزن') : isEn ? 'Delete Idea' : 'حذف ایده'}</span>
                 </button>
 
                 <button

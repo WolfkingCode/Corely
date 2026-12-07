@@ -11,6 +11,7 @@ export const panelLoaders = {
   note: () => import('../components/NotePanel'),
   ideas: () => import('../components/IdeasPanel'),
   edit_assets: () => import('../components/EditAssetsPanel'),
+  thumbnail: () => import('../components/ThumbnailCreatorPanel'),
   routine: () => import('../components/RoutinePanel'),
   finance: () => import('../components/FinancePanel'),
   downloads: () => import('../components/DownloadManagerPanel'),
@@ -54,6 +55,7 @@ export function preloadAllPanelsIdle(delayMs: number = 1500): () => void {
     'ai',
     'ideas',
     'edit_assets',
+    'thumbnail',
     'downloads',
     'dns',
     'settings'
@@ -104,6 +106,7 @@ export const AiPanel = lazy(panelLoaders.ai);
 export const NotePanel = lazy(panelLoaders.note);
 export const IdeasPanel = lazy(panelLoaders.ideas);
 export const EditAssetsPanel = lazy(panelLoaders.edit_assets);
+export const ThumbnailCreatorPanel = lazy(panelLoaders.thumbnail);
 export const RoutinePanel = lazy(panelLoaders.routine);
 export const FinancePanel = lazy(panelLoaders.finance);
 export const DownloadManagerPanel = lazy(panelLoaders.downloads);

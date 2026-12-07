@@ -4,7 +4,7 @@
  */
 
 import { useState } from 'react';
-import { loadFromLocalStorage, saveToLocalStorage, getDayKeyFromWeekDay, getGeminiKey, getAiProxyUrl, getAiProviderConfig } from '../lib/utils';
+import { loadFromLocalStorage, saveToLocalStorage, getDayKeyFromWeekDay, getGeminiKey, getGeminiModel, getAiProxyUrl, getAiProviderConfig } from '../lib/utils';
 import { isDesktopApp } from '../lib/notifications';
 import { ChatMessage, ChatThread } from '../types';
 
@@ -254,6 +254,7 @@ export function useAiChat(options?: UseAiChatOptions) {
     try {
       const contextData = getContextData ? getContextData() : {};
       const geminiApiKey = getGeminiKey();
+      const geminiModel = getGeminiModel();
       const aiProxyUrl = getAiProxyUrl();
       const cfg = getAiProviderConfig();
       const data = await callAiApi({
@@ -262,6 +263,7 @@ export function useAiChat(options?: UseAiChatOptions) {
         history: historyToSend,
         contextData,
         geminiApiKey,
+        geminiModel,
         aiProxyUrl,
         aiProvider: cfg.provider,
         openaiBaseUrl: cfg.baseUrl,
@@ -366,6 +368,7 @@ export function useAiChat(options?: UseAiChatOptions) {
             previousFunctionCalls: data.functionCalls,
             functionResponses,
             geminiApiKey,
+            geminiModel,
             aiProxyUrl: getAiProxyUrl(),
             aiProvider: cfg.provider,
             openaiBaseUrl: cfg.baseUrl,

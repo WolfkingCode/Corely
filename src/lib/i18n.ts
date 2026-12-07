@@ -18,6 +18,7 @@ export const translations = {
     habits: 'عادت‌ها',
     finance: 'مدیریت مالی',
     downloads: 'دانلود منیجر',
+    thumbnail: 'تامنیل کریتور',
     dns: 'تغییر دی‌ان‌اس',
     settings: 'تنظیمات',
     
@@ -97,6 +98,7 @@ export const translations = {
     habits: 'Habits',
     finance: 'Financial Management',
     downloads: 'Download Manager',
+    thumbnail: 'Thumbnail Creator',
     dns: 'DNS Changer',
     settings: 'Settings',
 

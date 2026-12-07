@@ -158,6 +158,7 @@ export interface AppSettings {
   privacyMode: boolean; // Hide financial amounts by default
   language?: 'fa' | 'en';
   geminiApiKey: string;
+  geminiModel?: string;
   aiProxyUrl?: string;
   aiProxyEnabled?: boolean;
   aiProvider?: 'gemini' | 'openai';

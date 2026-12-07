@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import ThumbSettings from './thumbnail/ThumbSettings';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Plus,
@@ -186,6 +187,19 @@ function getQuietBarSegments(startStr: string, endStr: string): Array<{ left: nu
     { left: 0, width: (end / 1440) * 100 }
   ];
 }
+
+// Keys a backup is allowed to restore. Anything else in a backup file is ignored,
+// and array-type keys must really be arrays (a damaged file must not crash the app).
+const RESTORABLE_ARRAY_KEYS = new Set([
+  'v3_ideas', 'v3_chat_threads', 'v3_edit_assets', 'v3_todos', 'v3_shopping',
+  'v3_savings_goals', 'v3_finance', 'v3_downloads', 'v3_sticky_notes',
+  'v3_edit_packages', 'v3_dns_custom', 'v3_edit_categories', 'v3_dns_pinned',
+  'v3_fixed', 'v3_ai_messages'
+]);
+const RESTORABLE_OTHER_KEYS = new Set([
+  'v3_note', 'v3_habits', 'v3_last_activity', 'v3_dns_selected', 'v3_selected_ai_model',
+  'v3_active_thread_id', 'v3_ui_theme', 'v3_sidebar_collapsed', 'v3_goal_image_position'
+]);
 
 export default function SettingsPanel({ 
   settings: currentSettings, 
@@ -638,24 +652,37 @@ export default function SettingsPanel({
         const currentOpenAiApiKey = settings.openaiApiKey || '';
         const currentAiProxyUrl = settings.aiProxyUrl || '';
         const currentAiProxyEnabled = settings.aiProxyEnabled ?? false;
+        // The AI server address and provider also stay as on this device: a tampered backup must not be able to redirect the saved API key to another server
+        const currentOpenAiBaseUrl = settings.openaiBaseUrl || '';
+        const currentAiProvider = settings.aiProvider;
 
         // Restore keys starting with v3_
         Object.keys(parsed).forEach(key => {
           if (key.startsWith('v3_')) {
             const val = parsed[key];
-            if (key === 'v3_settings' && val && typeof val === 'object') {
-              const merged = { 
-                ...(val as Record<string, unknown>), 
-                geminiApiKey: currentGeminiApiKey,
-                openaiApiKey: currentOpenAiApiKey,
-                aiProxyUrl: currentAiProxyUrl,
-                aiProxyEnabled: currentAiProxyEnabled
-              };
-              localStorage.setItem(key, JSON.stringify(merged));
-            } else if (typeof val === 'object') {
-              localStorage.setItem(key, JSON.stringify(val));
-            } else if (typeof val === 'string') {
-              localStorage.setItem(key, val);
+            if (key === 'v3_settings') {
+              if (val && typeof val === 'object' && !Array.isArray(val)) {
+                const merged = { 
+                  ...(val as Record<string, unknown>), 
+                  geminiApiKey: currentGeminiApiKey,
+                  openaiApiKey: currentOpenAiApiKey,
+                  openaiBaseUrl: currentOpenAiBaseUrl,
+                  aiProvider: currentAiProvider,
+                  aiProxyUrl: currentAiProxyUrl,
+                  aiProxyEnabled: currentAiProxyEnabled
+                };
+                localStorage.setItem(key, JSON.stringify(merged));
+              }
+            } else if (RESTORABLE_ARRAY_KEYS.has(key)) {
+              if (Array.isArray(val)) {
+                localStorage.setItem(key, JSON.stringify(val));
+              }
+            } else if (RESTORABLE_OTHER_KEYS.has(key)) {
+              if (typeof val === 'object') {
+                localStorage.setItem(key, JSON.stringify(val));
+              } else if (typeof val === 'string') {
+                localStorage.setItem(key, val);
+              }
             }
           }
         });
@@ -666,6 +693,8 @@ export default function SettingsPanel({
             ...(parsed.settings as Partial<AppSettings>),
             geminiApiKey: currentGeminiApiKey,
             openaiApiKey: currentOpenAiApiKey,
+            openaiBaseUrl: currentOpenAiBaseUrl,
+            aiProvider: currentAiProvider,
             aiProxyUrl: currentAiProxyUrl,
             aiProxyEnabled: currentAiProxyEnabled
           };
@@ -679,6 +708,8 @@ export default function SettingsPanel({
               const s = JSON.parse(rawSettings) as Record<string, unknown>;
               s.geminiApiKey = currentGeminiApiKey;
               s.openaiApiKey = currentOpenAiApiKey;
+              s.openaiBaseUrl = currentOpenAiBaseUrl;
+              s.aiProvider = currentAiProvider;
               s.aiProxyUrl = currentAiProxyUrl;
               s.aiProxyEnabled = currentAiProxyEnabled;
               localStorage.setItem('v3_settings', JSON.stringify(s));
@@ -1499,6 +1530,9 @@ export default function SettingsPanel({
               </div>
             </div>
           </div>
+
+          {/* Thumbnail Creator: branding + auto-save */}
+          <ThumbSettings isEn={isEn} />
         </div>
       )}
 
@@ -1545,7 +1579,8 @@ export default function SettingsPanel({
 
               {/* Gemini Provider Fields */}
               {(settings.aiProvider || 'gemini') === 'gemini' ? (
-                /* AI API Key */
+                <>
+                {/* AI API Key */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-[var(--border)]">
                   <div>
                     <div className="text-xs font-semibold text-[var(--text)]">
@@ -1579,6 +1614,31 @@ export default function SettingsPanel({
                     </div>
                   </div>
                 </div>
+
+                {/* Gemini Model ID */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-[var(--border)]">
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text)]">
+                      {isEn ? 'Model ID:' : 'شناسه مدل (Model ID):'}
+                    </div>
+                    <div className="text-[11px] text-[var(--text3)]">
+                      {isEn ? 'Optional. Empty = automatic list of models.' : 'اختیاری. خالی = لیست خودکار مدل‌ها.'}
+                    </div>
+                  </div>
+                  <div className="w-full sm:w-72">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={settings.geminiModel || ''}
+                      onChange={(e) => updateSetting('geminiModel', e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--input-bg)] border border-[var(--border)] text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] font-mono text-left"
+                      placeholder="gemini-3.5-flash-lite"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </div>
+                </div>
+                </>
               ) : (
                 /* OpenAI Compatible Fields */
                 <div className="space-y-3 pt-3 border-t border-[var(--border)]">
