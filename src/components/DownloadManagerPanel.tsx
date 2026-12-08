@@ -1082,7 +1082,7 @@ export default function DownloadManagerPanel({ settings }: DownloadManagerPanelP
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.15 }}
-                  className="absolute left-0 top-full mt-1 z-50 min-w-40 rounded-xl bg-[var(--card-bg)] border border-[var(--border)] shadow-xl p-1.5 space-y-0.5"
+                  className="absolute right-0 top-full mt-1 z-50 min-w-40 rounded-xl bg-[var(--card-bg)] border border-[var(--border)] shadow-xl p-1.5 space-y-0.5"
                 >
                   {STATUS_OPTIONS.map(opt => (
                     <button
@@ -1122,7 +1122,7 @@ export default function DownloadManagerPanel({ settings }: DownloadManagerPanelP
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.15 }}
-                  className="absolute left-0 top-full mt-1 z-50 min-w-40 rounded-xl bg-[var(--card-bg)] border border-[var(--border)] shadow-xl p-1.5 space-y-0.5"
+                  className="absolute right-0 top-full mt-1 z-50 min-w-40 rounded-xl bg-[var(--card-bg)] border border-[var(--border)] shadow-xl p-1.5 space-y-0.5"
                 >
                   {SORT_OPTIONS.map(opt => (
                     <button

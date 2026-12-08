@@ -1343,8 +1343,41 @@ async function listOpenAiModels(payload) {
   return { models: unique };
 }
 
+async function listGeminiModels(payload) {
+  const key = payload && typeof payload.geminiApiKey === 'string' ? payload.geminiApiKey.trim() : '';
+  if (!key) {
+    throw new Error('کلید API وارد نشده است.');
+  }
+  // The key goes in a header (not in the address) so it can never end up in a URL or a log line.
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', {
+    method: 'GET',
+    headers: { 'x-goog-api-key': key },
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!response.ok) {
+    let bodyText = '';
+    try { bodyText = (await response.text()).slice(0, 300); } catch { /* ignore */ }
+    throw new Error(buildServiceHttpError(response.status, bodyText));
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error('پاسخ سرویس قابل خواندن نیست.');
+  }
+  const rawList = Array.isArray(data && data.models) ? data.models : [];
+  const models = rawList
+    .filter((m) => m && typeof m.name === 'string' && Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+    .map((m) => m.name.trim().replace(/^models\//, ''))
+    .filter((id) => id.length > 0);
+  return { models: Array.from(new Set(models)).sort((a, b) => a.localeCompare(b)) };
+}
+
 secureHandle('ai:list-models', async (_event, payload) => {
   try {
+    if (payload && typeof payload.geminiApiKey === 'string' && payload.geminiApiKey.trim()) {
+      return await withAiProxyFallback(payload.aiProxyUrl, () => listGeminiModels(payload));
+    }
     return await withAiProxyFallback(payload && payload.aiProxyUrl, () => listOpenAiModels(payload));
   } catch (error) {
     console.error('[Electron IPC ai:list-models] error:', error && error.message ? error.message : error);

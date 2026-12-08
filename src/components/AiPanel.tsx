@@ -413,7 +413,7 @@ export default function AiPanel({
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 6, scale: 0.96 }}
                         transition={{ duration: 0.15 }}
-                        className="absolute right-0 sm:right-auto sm:left-0 top-full mt-2 w-72 sm:w-80 max-w-[calc(100vw-2.5rem)] p-2 rounded-2xl bg-[var(--card-bg)] border border-[var(--border)] shadow-2xl z-50 space-y-1 backdrop-blur-2xl"
+                        className="absolute right-0 top-full mt-2 w-72 sm:w-80 max-w-[calc(100vw-2.5rem)] p-2 rounded-2xl bg-[var(--card-bg)] border border-[var(--border)] shadow-2xl z-50 space-y-1 backdrop-blur-2xl"
                       >
                         <div className="px-3 py-2 text-[11px] font-bold text-[var(--text3)] border-b border-[var(--border)] mb-1 flex items-center justify-between">
                           <span>{isEn ? 'Select Response Style' : 'انتخاب سبک پاسخ‌دهی'}</span>
@@ -438,8 +438,8 @@ export default function AiPanel({
                                     : 'border-transparent hover:bg-[var(--sidebar-hover)] text-[var(--text2)]'
                                 }`}
                               >
-                                <div className="flex items-center justify-between w-full">
-                                  <span className="text-xs font-bold text-[var(--text)] flex items-center gap-1.5">
+                                <div className="flex items-center justify-between gap-2 w-full">
+                                  <span className="min-w-0 text-xs font-bold text-[var(--text)] flex items-center gap-1.5">
                                     <ItemIcon className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                                     {modelNameMap[m.id] || m.title}
                                     {isSelected && <Check className="w-3.5 h-3.5 text-purple-400 shrink-0" />}

@@ -237,6 +237,7 @@ export default function SettingsPanel({
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
   const [showOpenAiApiKey, setShowOpenAiApiKey] = useState<boolean>(false);
   const [openaiModels, setOpenaiModels] = useState<string[]>([]);
+  const [geminiModels, setGeminiModels] = useState<string[]>([]);
   const [isLoadingModels, setIsLoadingModels] = useState<boolean>(false);
   const [modelsError, setModelsError] = useState<string>('');
 
@@ -297,6 +298,59 @@ export default function SettingsPanel({
       }
     }
   }, [settings.aiProvider, settings.openaiBaseUrl, settings.openaiApiKey, loadOpenAiModels]);
+
+  // Gemini models auto-loading and selection
+  const loadGeminiModels = useCallback(async () => {
+    const geminiApiKey = settings.geminiApiKey ? settings.geminiApiKey.trim() : '';
+    if (!geminiApiKey) {
+      return;
+    }
+    setIsLoadingModels(true);
+    try {
+      if ((window as any).corelyDesktop?.ai?.listModels) {
+        const result = await (window as any).corelyDesktop.ai.listModels({
+          geminiApiKey,
+          aiProxyUrl: settings.aiProxyEnabled === true ? (settings.aiProxyUrl || '') : ''
+        });
+        if (result && Array.isArray(result.models)) {
+          setGeminiModels(result.models);
+          setModelsError('');
+        } else {
+          setGeminiModels([]);
+          setModelsError(isEn ? 'Failed to load models' : 'دریافت لیست مدل‌ها ناموفق بود');
+        }
+      }
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err || '');
+      setModelsError((errMsg || (isEn ? 'Failed to load models' : 'خطا در دریافت مدل‌ها')).slice(0, 100));
+      setGeminiModels([]);
+    } finally {
+      setIsLoadingModels(false);
+    }
+  }, [settings.geminiApiKey, settings.aiProxyEnabled, settings.aiProxyUrl, isEn]);
+
+  useEffect(() => {
+    if ((settings.aiProvider || 'gemini') === 'gemini') {
+      const apiKey = settings.geminiApiKey ? settings.geminiApiKey.trim() : '';
+      if (apiKey) {
+        const timer = setTimeout(() => {
+          loadGeminiModels();
+        }, 800);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [settings.aiProvider, settings.geminiApiKey, loadGeminiModels]);
+
+  const geminiModelOptions = useMemo(() => {
+    if (geminiModels.length === 0) return [];
+    const auto = { value: '', label: isEn ? 'Automatic (default list)' : 'خودکار (لیست پیش‌فرض)' };
+    const opts = geminiModels.map((id) => ({ value: id, label: id }));
+    const currentModel = (settings.geminiModel || '').trim();
+    if (currentModel && !opts.some((o) => o.value === currentModel)) {
+      return [auto, { value: currentModel, label: currentModel }, ...opts];
+    }
+    return [auto, ...opts];
+  }, [geminiModels, settings.geminiModel, isEn]);
 
   const modelOptions = useMemo(() => {
     if (openaiModels.length === 0) return [];
@@ -1618,26 +1672,53 @@ export default function SettingsPanel({
                 {/* Gemini Model ID */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-[var(--border)]">
                   <div>
-                    <div className="text-xs font-semibold text-[var(--text)]">
-                      {isEn ? 'Model ID:' : 'شناسه مدل (Model ID):'}
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-[var(--text)]">
+                        {isEn ? 'Model ID:' : 'شناسه مدل (Model ID):'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => loadGeminiModels()}
+                        disabled={isLoadingModels || !settings.geminiApiKey}
+                        title={isEn ? 'Load models' : 'بارگذاری مدل‌ها'}
+                        aria-label={isEn ? 'Load models' : 'بارگذاری مدل‌ها'}
+                        className="p-1 rounded-lg text-[var(--text3)] hover:text-[var(--text)] hover:bg-[var(--card-bg)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isLoadingModels ? 'animate-spin' : ''}`} />
+                      </button>
                     </div>
                     <div className="text-[11px] text-[var(--text3)]">
                       {isEn ? 'Optional. Empty = automatic list of models.' : 'اختیاری. خالی = لیست خودکار مدل‌ها.'}
                     </div>
                   </div>
                   <div className="w-full sm:w-72">
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={settings.geminiModel || ''}
-                      onChange={(e) => updateSetting('geminiModel', e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--input-bg)] border border-[var(--border)] text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] font-mono text-left"
-                      placeholder="gemini-3.5-flash-lite"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
+                    {geminiModels.length > 0 ? (
+                      <Select
+                        value={settings.geminiModel || ''}
+                        onChange={(v) => updateSetting('geminiModel', v)}
+                        options={geminiModelOptions}
+                        placeholder="gemini-3.5-flash-lite"
+                        className="w-full font-mono text-xs"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={settings.geminiModel || ''}
+                        onChange={(e) => updateSetting('geminiModel', e.target.value)}
+                        className="w-full px-3.5 py-2 rounded-xl bg-[var(--input-bg)] border border-[var(--border)] text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] font-mono text-left"
+                        placeholder="gemini-3.5-flash-lite"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    )}
                   </div>
                 </div>
+                {modelsError ? (
+                  <div className="text-[11px] text-red-500/80 dark:text-red-400/80">
+                    {modelsError}
+                  </div>
+                ) : null}
                 </>
               ) : (
                 /* OpenAI Compatible Fields */
