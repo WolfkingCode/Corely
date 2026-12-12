@@ -10,12 +10,12 @@ import {
 } from 'lucide-react';
 import { AppSettings } from '../types';
 import {
-  CW, CH, GRID_PRESETS, defaultFilters, LOGO_ASSET_ID, TEMPLATES, visibleTemplates, TIMESTAMP_ZONE, Layer, Scene, ShapeKind, SHAPE_NAMES, TextLayer, ImageLayer, GridLayer, Pt,
+  CW, CH, GRID_PRESETS, defaultFilters, makeCanvas, LOGO_ASSET_ID, TEMPLATES, visibleTemplates, TIMESTAMP_ZONE, Layer, Scene, ShapeKind, SHAPE_NAMES, TextLayer, ImageLayer, GridLayer, Pt,
   clamp, clone, fitText, gridCells, layerCenter, layerHit, newGrid, newImage, newShape, newText, pointInQuad, rotatePoint, sortLines, toFaDigits, uid
 } from '../lib/thumbnail/model';
 import { AssetMap, DrawableImage, renderScene, renderToCanvas } from '../lib/thumbnail/render';
 import {
-  ProjectMeta, ProjectRecord, canvasToBlob, deleteProject, emptyMeta, getProject, importImage, jpegUnderLimit, listProjects, loadLegacySefLogoDataUrl, loadLogo, loadSceneAssets, loadThumbFonts, makeThumb, putProject, SIZE_LIMIT_BYTES
+  ProjectMeta, ProjectRecord, canvasToBlob, deleteProject, getAsset, loadImageFromBlob, emptyMeta, getProject, importImage, jpegUnderLimit, listProjects, loadLegacySefLogoDataUrl, loadLogo, loadSceneAssets, loadThumbFonts, makeThumb, putProject, SIZE_LIMIT_BYTES
 } from '../lib/thumbnail/store';
 import { BRAND_MIGRATED_KEY, THUMB_SETTINGS_EVENT, TOUR_KEY, getAutosave, getBranding, hasBranding, setBranding } from '../lib/thumbnail/branding';
 import { CURRENT_KEY, flushPending, getPending, setPending } from '../lib/thumbnail/pending';
@@ -25,6 +25,8 @@ import type { Fix } from '../lib/thumbnail/analysis';
 import Inspector, { PresetPreview } from './thumbnail/Inspector';
 import ChecksPanel, { MockupsModal } from './thumbnail/ChecksPanel';
 import AiTab from './thumbnail/AiTab';
+import AiEditBar from './thumbnail/AiEditBar';
+import { aiEditImage, dataUrlToBlob } from '../lib/thumbnail/ai';
 import ProjectsModal from './thumbnail/ProjectsModal';
 import { Btn, inputCls } from './thumbnail/ui';
 
@@ -109,6 +111,9 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
   const [projectsKey, setProjectsKey] = useState(0);
   const [boxSize, setBoxSize] = useState({ w: 800, h: 450 });
   const [compare, setCompare] = useState(false);
+  // the scene as it was right before the last AI change (chat edit or "apply suggestions")
+  const [aiSnap, setAiSnap] = useState<Scene | null>(null);
+  const [snapShow, setSnapShow] = useState(false);
   const [aiKey, setAiKey] = useState(0);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -335,11 +340,11 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
       const ctx = c?.getContext('2d');
       if (!c || !ctx) return;
       // while the "original" button is held, pictures are drawn without their colour settings
-      const shown = compare ? { ...scene, layers: scene.layers.map(l => (l.kind === 'image' ? { ...l, filters: defaultFilters() } : l)) } : scene;
+      const shown = snapShow && aiSnap ? aiSnap : compare ? { ...scene, layers: scene.layers.map(l => (l.kind === 'image' ? { ...l, filters: defaultFilters() } : l)) } : scene;
       renderScene(ctx, shown, { assets: assetsRef.current, editing: true });
     });
     return () => cancelAnimationFrame(rafRef.current);
-  }, [scene, tick, compare]);
+  }, [scene, tick, compare, snapShow, aiSnap]);
 
   // ---------- adding things ----------
   const addLayer = useCallback(
@@ -474,27 +479,77 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
   };
 
   /** AI fixes: the current version is saved exactly as it is, the result becomes a NEW version (Undo still works). */
+  /** Applies the AI's fixes inside the SAME project (no new version); the scene before them is kept in aiSnap. */
   const applyAi = async (fixes: AiFix[]): Promise<{ applied: number; versionName: string }> => {
     const before = sceneRef.current;
     const { scene: next, applied } = applyAiFixes(before, fixes);
     if (applied === 0) return { applied: 0, versionName: '' };
-    await persist();
-    const newId = uid('proj');
-    const newName = `${name} (${tx('اصلاح AI', 'AI fixes')})`;
-    setProjectId(newId);
-    setName(newName);
+    setAiSnap(before);
     commit(() => next);
-    try {
-      localStorage.setItem(CURRENT_KEY, newId);
-    } catch {
-      /* ignore */
+    return { applied, versionName: name };
+  };
+
+  const revertAi = () => {
+    if (!aiSnap) return;
+    const snap = aiSnap;
+    commit(() => snap);
+    setAiSnap(null);
+    setSnapShow(false);
+    flash(tx('به قبل از AI برگشت (با آن‌دو هم می‌شه جلو رفت).', 'Back to before the AI change (Redo works too).'));
+  };
+
+  /** Picture edit from the AI bar: edits the selected picture (or the only one), inside the current project. */
+  const runAiEdit = async (instruction: string) => {
+    const st = sceneRef.current;
+    const usable = (l: Layer): l is ImageLayer => l.kind === 'image' && !!l.assetId && l.assetId !== LOGO_ASSET_ID;
+    const cur = st.layers.find(l => l.id === selId);
+    let target: ImageLayer | null = cur && usable(cur) ? cur : null;
+    if (!target) {
+      const pics = st.layers.filter((l): l is ImageLayer => usable(l) && l.visible);
+      if (pics.length === 1) target = pics[0];
     }
-    await putProject({ id: newId, name: newName, updatedAt: Date.now(), scene: next, thumb: makeThumb(next, assetsRef.current), meta });
-    dirtyRef.current = false;
-    setDirty(false);
-    setPending(null);
-    setProjectsKey(k => k + 1);
-    return { applied, versionName: newName };
+    if (!target) throw new Error(tx('اول یه عکس رو انتخاب کن.', 'Select a picture first.'));
+    const src = assetsRef.current.get(target.assetId as string) as (CanvasImageSource & { width: number; height: number; naturalWidth?: number; naturalHeight?: number }) | undefined;
+    if (!src) throw new Error(tx('عکس هنوز بارگذاری نشده؛ چند لحظه بعد دوباره امتحان کن.', 'The picture is not loaded yet; try again in a moment.'));
+    const iw = src.naturalWidth || src.width;
+    const ih = src.naturalHeight || src.height;
+    const original = await getAsset(target.assetId as string);
+    const keepAlpha = !!original && /png|webp/i.test(original.type);
+
+    // the layer's own picture, at good quality (long side at most ~1536px)
+    const k = Math.min(1, 1536 / Math.max(iw, ih));
+    const send = makeCanvas(Math.max(1, Math.round(iw * k)), Math.max(1, Math.round(ih * k)));
+    send.getContext('2d')!.drawImage(src, 0, 0, send.width, send.height);
+    const edited = await aiEditImage(instruction, send.toDataURL(keepAlpha ? 'image/png' : 'image/jpeg', 0.92));
+
+    // the result goes back into the same frame: same aspect ratio as the original picture, so the layout does not move
+    let blob = dataUrlToBlob(edited);
+    const res = await loadImageFromBlob(blob);
+    const rw = res.naturalWidth;
+    const rh = res.naturalHeight;
+    const wantAr = iw / ih;
+    if (Math.abs(rw / rh - wantAr) / wantAr > 0.01) {
+      let cw = rw;
+      let ch = Math.round(rw / wantAr);
+      if (ch > rh) {
+        ch = rh;
+        cw = Math.round(rh * wantAr);
+      }
+      const c = makeCanvas(cw, ch);
+      c.getContext('2d')!.drawImage(res, (rw - cw) / 2, (rh - ch) / 2, cw, ch, 0, 0, cw, ch);
+      const out = await canvasToBlob(c, keepAlpha ? 'image/png' : 'image/jpeg', 0.95);
+      if (out) blob = out;
+    }
+    const { id, img } = await importImage(blob);
+    assetsRef.current.set(id, img as DrawableImage);
+    setTick(n => n + 1);
+
+    const now = sceneRef.current;
+    if (!now.layers.some(l => l.id === target!.id)) throw new Error(tx('لایه‌ی عکس تو این بین پاک شد؛ چیزی عوض نشد.', 'The picture layer was removed meanwhile; nothing was changed.'));
+    setAiSnap(now);
+    setSnapShow(false);
+    commit(sc => ({ ...sc, layers: sc.layers.map(l => (l.id === target!.id && l.kind === 'image' ? { ...l, assetId: id } : l)) }));
+    setSelId(target.id);
   };
 
   const applyFix = (fix: Fix) => {
@@ -801,6 +856,8 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
     setName(rec.name);
     setProjectId(id);
     setAiKey(k => k + 1);
+    setAiSnap(null);
+    setSnapShow(false);
     dirtyRef.current = false;
     setDirty(false);
     setSelId(null);
@@ -818,6 +875,8 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
     setName(tx('تامنیل جدید', 'New thumbnail'));
     setProjectId(uid('proj'));
     setAiKey(k => k + 1);
+    setAiSnap(null);
+    setSnapShow(false);
     dirtyRef.current = false;
     setDirty(false);
     setSelId(null);
@@ -1045,6 +1104,7 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
 
         {/* center: stage */}
         <div className="flex-1 min-w-0 flex flex-col gap-2">
+          <div className="relative flex-1 min-h-0 flex flex-col">
           <div
             ref={stageBoxRef}
             data-tour="canvas"
@@ -1068,6 +1128,8 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
                 </div>
               </div>
             </div>
+          </div>
+          <AiEditBar tx={tx} onSubmit={runAiEdit} />
           </div>
           <div className="shrink-0 flex flex-wrap items-center gap-2 px-1 text-[12px] text-[var(--text2)]">
             <div className="flex items-center gap-1">
@@ -1095,6 +1157,26 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
                 {tx('نگه دار: عکس اصلی', 'Hold: original')}
               </Btn>
             </span>
+            {aiSnap && (
+              <>
+                <Btn onClick={revertAi} title={tx('صحنه رو دقیقاً به قبل از آخرین تغییر AI برمی‌گردونه', 'Restores the scene exactly as before the last AI change')}>
+                  <Undo2 className="w-3.5 h-3.5" />
+                  {tx('برگردون به قبل از AI', 'Revert AI change')}
+                </Btn>
+                <span
+                  onPointerDown={() => setSnapShow(true)}
+                  onPointerUp={() => setSnapShow(false)}
+                  onPointerLeave={() => setSnapShow(false)}
+                  onPointerCancel={() => setSnapShow(false)}
+                  className="inline-flex"
+                >
+                  <Btn active={snapShow} title={tx('نگه دار تا نسخه‌ی قبل از AI رو ببینی', 'Hold to see the version before the AI change')}>
+                    <Eye className="w-3.5 h-3.5" />
+                    {tx('نگه دار: قبل از AI', 'Hold: before AI')}
+                  </Btn>
+                </span>
+              </>
+            )}
             <label className="flex items-center gap-1 font-bold">
               {tx('قسمت', 'Ep.')} #
               <input value={meta.episode} onChange={e => setEpisode(e.target.value.replace(/[^\d۰-۹]/g, '').replace(/[۰-۹]/g, c => String(c.charCodeAt(0) - 0x06f0)))} className={`${inputCls} w-14 text-center`} dir="ltr" inputMode="numeric" placeholder="123" />
@@ -1134,7 +1216,7 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
                 />
               </div>
               {checksSeen.current && <div className={tab === 'checks' ? 'space-y-3' : 'hidden'}><ChecksPanel tx={tx} isEn={isEn} scene={checksView.current.scene} assets={assetsRef.current} tick={checksView.current.tick} meta={meta} onMeta={p => { setMeta(m => ({ ...m, ...p })); markDirty(); }} onFix={applyFix} onOpenMockups={() => setMockups(true)} /></div>}
-              <div className={tab === 'ai' ? 'space-y-3' : 'hidden'}><AiTab key={aiKey} tx={tx} isEn={isEn} scene={scene} assets={assetsRef.current} meta={meta} onAddText={addText} onApplyFixes={applyAi} onExport={() => exportAs('png')} onOpenVersions={() => setProjectsOpen(true)} /></div>
+              <div className={tab === 'ai' ? 'space-y-3' : 'hidden'}><AiTab key={aiKey} tx={tx} isEn={isEn} scene={scene} assets={assetsRef.current} meta={meta} onAddText={addText} onApplyFixes={applyAi} onExport={() => exportAs('png')} hasSnapshot={!!aiSnap} onRevertAi={revertAi} /></div>
             </div>
           </div>
         )}

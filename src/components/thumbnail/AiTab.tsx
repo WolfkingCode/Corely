@@ -34,17 +34,19 @@ const SCORE_LABELS: [keyof NonNullable<Critique['scores']>, string, string][] = 
   ['branding', 'برند', 'Branding']
 ];
 
-export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onApplyFixes, onExport, onOpenVersions }: {
+export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onApplyFixes, onExport, hasSnapshot, onRevertAi }: {
   tx: Tx;
   isEn: boolean;
   scene: Scene;
   assets: AssetMap;
   meta: ProjectMeta;
   onAddText: (text: string) => void;
-  /** Applies the fixes as a NEW version (the old one stays as it was). Resolves to how many changed something. */
+  /** Applies the fixes inside the current project (the scene before them is kept so "revert AI" works). Resolves to how many changed something. */
   onApplyFixes: (fixes: AiFix[]) => Promise<{ applied: number; versionName: string }>;
   onExport: () => void;
-  onOpenVersions: () => void;
+  /** True while there is a scene saved from right before the last AI change. */
+  hasSnapshot: boolean;
+  onRevertAi: () => void;
 }) {
   const [busy, setBusy] = useState<Kind | null>(null);
   const [error, setError] = useState('');
@@ -206,7 +208,7 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
 
       <Section title={tx('اصلاح خودکار', 'Auto-fix')}>
         <p className="text-[10px] text-[var(--text3)] leading-4">
-          {tx('هوش مصنوعی یه لیست اصلاح دقیق (جابه‌جایی، اندازه، رنگ، متن، حذف، اضافه کردن) می‌ده و برنامه اعمالشون می‌کنه. نتیجه یه نسخه‌ی جدید می‌شه و نسخه‌ی فعلی همین‌طور سالم می‌مونه؛ با آن‌دو هم برمی‌گرده.', 'The AI returns an exact list of fixes (move, resize, recolour, text, delete, add) and the app applies them. The result becomes a new version; the current one stays untouched; Undo works too.')}
+          {tx('هوش مصنوعی یه لیست اصلاح دقیق (جابه‌جایی، اندازه، رنگ، متن، حذف، اضافه کردن) می‌ده و برنامه اعمالشون می‌کنه. تغییرها داخل همین پروژه اعمال می‌شن (نسخه‌ی جدید ساخته نمی‌شه). با دکمه‌ی «برگردون به قبل از AI» زیر بوم یا با آن‌دو برمی‌گردن.', 'The AI returns an exact list of fixes (move, resize, recolour, text, delete, add) and the app applies them. The changes are applied inside this same project (no new version). Use the "Revert AI change" button under the canvas, or Undo.')}
         </p>
         <Btn2 kind="fix" icon={<Wand2 className="w-3.5 h-3.5" />} label={tx('اعمال پیشنهادها', 'Apply suggestions')} />
         {(busy === 'fix' || busy === 'build') && waiting}
@@ -229,9 +231,9 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
                 <Download className="w-3.5 h-3.5" />
                 {tx('خروجی PNG', 'Export PNG')}
               </Btn>
-              <Btn onClick={onOpenVersions} className="flex-1" title={fixResult.versionName}>
+              <Btn onClick={onRevertAi} disabled={!hasSnapshot} className="flex-1" title={tx('همه‌ی تغییرهای AI رو برمی‌گردونه', 'Undoes the AI changes')}>
                 <GitCompare className="w-3.5 h-3.5" />
-                {tx('قبل / بعد', 'Before / after')}
+                {tx('برگردون به قبل از AI', 'Revert AI change')}
               </Btn>
             </div>
           </div>
@@ -291,7 +293,7 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
             {busy === 'build' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Hammer className="w-3.5 h-3.5" />}
             {tx('ساختن تامنیل بر اساس این نقد', 'Build a thumbnail from this critique')}
           </Btn>
-          {fixResult && lastFix === 'build' && <p className="text-[10px] text-[var(--text3)] leading-4">{tx('نسخه‌ی جدید ساخته شد؛ جزئیات توی بخش «اصلاح خودکار» بالاست.', 'A new version was made; the details are in the Auto-fix section above.')}</p>}
+          {fixResult && lastFix === 'build' && <p className="text-[10px] text-[var(--text3)] leading-4">{tx('تغییرها داخل همین پروژه اعمال شد؛ جزئیات توی بخش «اصلاح خودکار» بالاست.', 'The changes were applied in this project; details are in the Auto-fix section above.')}</p>}
         </Section>
       )}
 

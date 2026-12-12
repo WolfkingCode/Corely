@@ -200,3 +200,45 @@ ${FIX_OPS}
     img
   );
 }
+
+// ---------- picture edit (chat bar) ----------
+
+const IPC_PREFIX = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/;
+
+/** Sends one picture + one instruction to Gemini's image model. Returns the edited picture as a data URL. Gemini only. */
+export async function aiEditImage(instruction: string, imageDataUrl: string): Promise<string> {
+  const cfg = getAiProviderConfig();
+  if (cfg.provider === 'openai') throw new Error('ادیت عکس فقط با جمینای کار می‌کنه. توی تنظیمات، ارائه‌دهنده رو جمینای کن.');
+  const api = (window as any).corelyDesktop?.ai?.editImage;
+  if (!api) throw new Error('ادیت عکس با هوش مصنوعی فقط توی نسخه‌ی دسکتاپ کار می‌کنه.');
+  const key = getGeminiKey();
+  if (!key) throw new Error('اول کلید جمینای رو توی «تنظیمات ← دستیار هوشمند» وارد کن.');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('پاسخ خیلی طول کشید؛ دوباره امتحان کن.')), 135_000);
+    });
+    const res = await Promise.race([
+      api({ instruction, imageDataUrl, aiProvider: cfg.provider, geminiApiKey: key, aiProxyUrl: getAiProxyUrl() }),
+      timeout
+    ]);
+    const out = res && res.imageDataUrl;
+    if (typeof out !== 'string' || !out.startsWith('data:image/')) throw new Error('مدل عکسی برنگردوند؛ دوباره امتحان کن.');
+    return out;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(msg.replace(IPC_PREFIX, ''));
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** data: URL -> Blob without fetch() (so no network/CSP rules can get in the way). */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const m = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl);
+  if (!m) throw new Error('عکس برگشتی خونده نشد.');
+  const bin = atob(m[2]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: m[1] });
+}

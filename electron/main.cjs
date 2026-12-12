@@ -320,6 +320,10 @@ const toolDeclarations = [
   }
 ];
 
+// The Gemini picture model used by the Thumbnail Creator's AI edit (chat bar). Change the name here to switch models.
+const GEMINI_IMAGE_EDIT_MODEL = 'gemini-2.5-flash-image';
+const IMAGE_EDIT_TIMEOUT_MS = 120000;
+
 const CANDIDATE_MODELS = [
   'gemini-3.8-flash',
   'gemini-flash-latest',
@@ -383,11 +387,29 @@ async function generateWithRetryAndFallback(ai, params) {
   throw lastError;
 }
 
+// Google errors that come back in English (limit, model missing, region) are turned into Persian here.
+function classifyGeminiErrorText(text, code, status) {
+  const t = String(text || '');
+  const st = String(status || '');
+  if (code === 429 || st === 'RESOURCE_EXHAUSTED' || /RESOURCE_EXHAUSTED|quota|rate limit|Too Many Requests/i.test(t)) {
+    return 'سهمیه یا لیمیت کلید هوش مصنوعی تموم شده. چند دقیقه صبر کن و دوباره امتحان کن، یا کلید دیگه‌ای توی تنظیمات بذار.';
+  }
+  if (code === 404 || st === 'NOT_FOUND' || /is not found for API version|models\/[\w.-]+ is not found|model.*not found|not supported for generateContent/i.test(t)) {
+    return 'این مدل هوش مصنوعی برای کلید تو در دسترس نیست (یا اسمش عوض شده). بعداً دوباره امتحان کن.';
+  }
+  if (/location is not supported|User location|FAILED_PRECONDITION/i.test(t) || st === 'FAILED_PRECONDITION') {
+    return 'گوگل این سرویس رو برای منطقه‌ی تو (لوکیشن) قبول نمی‌کنه. وی‌پی‌ان یا «پروکسی برنامه» رو چک کن و دوباره امتحان کن.';
+  }
+  return '';
+}
+
 function formatGeminiErrorMessage(error) {
   const raw = error instanceof Error ? error.message : String(error || '');
   try {
     const parsed = JSON.parse(raw);
     if (parsed?.error?.message) {
+      const classified = classifyGeminiErrorText(parsed.error.message, parsed.error.code, parsed.error.status);
+      if (classified) return classified;
       if (parsed.error.code === 503 || parsed.error.status === 'UNAVAILABLE' || String(parsed.error.message).includes('high demand')) {
         return 'مدل هوش مصنوعی در حال حاضر با تقاضای بسیار بالایی مواجه است. لطفاً چند لحظه بعد مجدداً تلاش فرمایید.';
       }
@@ -402,6 +424,9 @@ function formatGeminiErrorMessage(error) {
   } catch {
     // raw was not valid JSON string
   }
+
+  const classifiedRaw = classifyGeminiErrorText(raw, 0, '');
+  if (classifiedRaw) return classifiedRaw;
 
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
     return 'مدل هوش مصنوعی در حال حاضر با تقاضای بسیار بالایی مواجه است. لطفاً چند لحظه بعد مجدداً تلاش فرمایید.';
@@ -1761,6 +1786,58 @@ secureHandle('ai:generate', async (_event, payload) => {
     });
   } catch (error) {
     console.error('[Electron IPC ai:generate] error:', error && error.message ? error.message : error);
+    throw new Error(formatGeminiErrorMessage(error));
+  }
+});
+
+// Picture edit with Gemini's image model (Thumbnail Creator AI bar). One call = one request of the user's key limit.
+secureHandle('ai:edit-image', async (_event, payload) => {
+  const p = payload || {};
+  const instruction = typeof p.instruction === 'string' ? p.instruction.trim().slice(0, 1000) : '';
+  if (!instruction) throw new Error('دستور خالی است.');
+  if (p.aiProvider === 'openai') {
+    throw new Error('ادیت عکس فقط با جمینای کار می‌کنه. توی تنظیمات، ارائه‌دهنده رو جمینای کن.');
+  }
+  const image = typeof p.imageDataUrl === 'string' ? p.imageDataUrl : '';
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(image);
+  if (!m || m[2].length > 14 * 1024 * 1024) throw new Error('تصویر نامعتبر یا خیلی بزرگ است.');
+  const geminiApiKey = p.geminiApiKey;
+  if (!geminiApiKey) {
+    throw new Error('کلید API تنظیم نشده است. آن را در تنظیمات اپ وارد کنید.');
+  }
+  const framed = `Edit this image. Change ONLY what the instruction asks. Keep everything else exactly the same: same composition, same people/characters, same text, same colors elsewhere. Keep the same aspect ratio. Instruction: ${instruction}`;
+  try {
+    const { GoogleGenAI } = await loadGenAI();
+    return await withAiProxyFallback(p.aiProxyUrl, async () => {
+      const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+      let timer = null;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('پاسخ خیلی طول کشید؛ دوباره امتحان کن.')), IMAGE_EDIT_TIMEOUT_MS);
+      });
+      let response;
+      try {
+        response = await Promise.race([
+          ai.models.generateContent({
+            model: GEMINI_IMAGE_EDIT_MODEL,
+            contents: [{ role: 'user', parts: [{ inlineData: { mimeType: m[1], data: m[2] } }, { text: framed }] }],
+            config: { responseModalities: ['TEXT', 'IMAGE'] }
+          }),
+          timeout
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      const parts = (response && response.candidates && response.candidates[0] && response.candidates[0].content && response.candidates[0].content.parts) || [];
+      const imgPart = parts.find((x) => x && x.inlineData && x.inlineData.data);
+      if (!imgPart) {
+        const said = parts.map((x) => (x && typeof x.text === 'string' ? x.text : '')).filter(Boolean).join(' ').trim();
+        throw new Error(said ? `مدل عکسی برنگردوند. پاسخ مدل: ${said.slice(0, 200)}` : 'مدل عکسی برنگردوند؛ دستور رو ساده‌تر و مشخص‌تر بنویس و دوباره امتحان کن.');
+      }
+      const outMime = /^image\/(png|jpeg|webp)$/.test(imgPart.inlineData.mimeType || '') ? imgPart.inlineData.mimeType : 'image/png';
+      return { imageDataUrl: `data:${outMime};base64,${imgPart.inlineData.data}` };
+    });
+  } catch (error) {
+    console.error('[Electron IPC ai:edit-image] error:', error && error.message ? error.message : error);
     throw new Error(formatGeminiErrorMessage(error));
   }
 });

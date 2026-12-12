@@ -11,7 +11,8 @@ contextBridge.exposeInMainWorld('corelyDesktop', {
     chat: (payload) => ipcRenderer.invoke('ai:chat', payload),
     generateRoutineSuggestions: (payload) => ipcRenderer.invoke('ai:generate-routine-suggestions', payload),
     listModels: (payload) => ipcRenderer.invoke('ai:list-models', payload),
-    generate: (payload) => ipcRenderer.invoke('ai:generate', payload)
+    generate: (payload) => ipcRenderer.invoke('ai:generate', payload),
+    editImage: (payload) => ipcRenderer.invoke('ai:edit-image', payload)
   },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
