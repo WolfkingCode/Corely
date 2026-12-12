@@ -13,7 +13,7 @@ export function Section({ title, children, right }: { title: string; children: R
   return (
     <div className="rounded-2xl bg-[var(--card-bg)] border border-[var(--border)] p-3 space-y-2.5">
       <div className="flex items-center gap-2">
-        <span className="text-[11px] font-black text-[var(--text)]">{title}</span>
+        <span className="text-[13px] font-black text-[var(--text)]">{title}</span>
         <span className="ms-auto">{right}</span>
       </div>
       {children}
@@ -24,7 +24,7 @@ export function Section({ title, children, right }: { title: string; children: R
 export function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2 min-h-[28px]">
-      <span className="w-20 shrink-0 text-[11px] font-bold text-[var(--text2)]">{label}</span>
+      <span className="w-20 shrink-0 text-[12px] font-bold text-[var(--text2)]">{label}</span>
       <div className="flex-1 min-w-0 flex items-center gap-2">{children}</div>
     </div>
   );
@@ -108,7 +108,7 @@ export function Btn({ children, onClick, active, disabled, title, className = ''
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer disabled:opacity-40 disabled:cursor-default ${
+      className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-bold border transition cursor-pointer disabled:opacity-40 disabled:cursor-default ${
         active ? 'bg-violet-600 text-white border-violet-600' : 'bg-[var(--input-bg)] text-[var(--text2)] border-[var(--input-border)] hover:text-violet-500 hover:border-violet-500/50'
       } ${className}`}
     >

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { AppSettings } from '../types';
 import {
-  CW, CH, GRID_PRESETS, LOGO_ASSET_ID, TEMPLATES, visibleTemplates, TIMESTAMP_ZONE, Layer, Scene, ShapeKind, SHAPE_NAMES, TextLayer, ImageLayer, GridLayer, Pt,
+  CW, CH, GRID_PRESETS, defaultFilters, LOGO_ASSET_ID, TEMPLATES, visibleTemplates, TIMESTAMP_ZONE, Layer, Scene, ShapeKind, SHAPE_NAMES, TextLayer, ImageLayer, GridLayer, Pt,
   clamp, clone, fitText, gridCells, layerCenter, layerHit, newGrid, newImage, newShape, newText, pointInQuad, rotatePoint, sortLines, toFaDigits, uid
 } from '../lib/thumbnail/model';
 import { AssetMap, DrawableImage, renderScene, renderToCanvas } from '../lib/thumbnail/render';
@@ -108,6 +108,7 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [projectsKey, setProjectsKey] = useState(0);
   const [boxSize, setBoxSize] = useState({ w: 800, h: 450 });
+  const [compare, setCompare] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
 
@@ -332,10 +333,12 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
       const c = canvasRef.current;
       const ctx = c?.getContext('2d');
       if (!c || !ctx) return;
-      renderScene(ctx, scene, { assets: assetsRef.current, editing: true });
+      // while the "original" button is held, pictures are drawn without their colour settings
+      const shown = compare ? { ...scene, layers: scene.layers.map(l => (l.kind === 'image' ? { ...l, filters: defaultFilters() } : l)) } : scene;
+      renderScene(ctx, shown, { assets: assetsRef.current, editing: true });
     });
     return () => cancelAnimationFrame(rafRef.current);
-  }, [scene, tick]);
+  }, [scene, tick, compare]);
 
   // ---------- adding things ----------
   const addLayer = useCallback(
@@ -936,22 +939,9 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
           {tx('نسخه‌ها', 'Versions')}
         </Btn>
         <div className="flex items-center gap-1">
-          <Btn onClick={undo} disabled={!canUndo} title={tx('آن‌دو (Ctrl+Z)', 'Undo (Ctrl+Z)')}><Undo2 className="w-3.5 h-3.5" /></Btn>
-          <Btn onClick={redo} disabled={!canRedo} title={tx('ری‌دو (Ctrl+Y)', 'Redo (Ctrl+Y)')}><Redo2 className="w-3.5 h-3.5" /></Btn>
+          <Btn onClick={undo} disabled={!canUndo} title={tx('آن‌دو (Ctrl+Z)', 'Undo (Ctrl+Z)')}><Undo2 className="w-3.5 h-3.5" />{tx('برگردون', 'Undo')}</Btn>
+          <Btn onClick={redo} disabled={!canRedo} title={tx('ری‌دو (Ctrl+Y)', 'Redo (Ctrl+Y)')}><Redo2 className="w-3.5 h-3.5" />{tx('جلو ببر', 'Redo')}</Btn>
         </div>
-        <div className="flex items-center gap-1">
-          <Btn onClick={() => setZoom(z => Math.max(0.5, +(z - 0.25).toFixed(2)))} title={tx('کوچیک', 'Zoom out')}><ZoomOut className="w-3.5 h-3.5" /></Btn>
-          <Btn onClick={() => setZoom(1)} title={tx('اندازه‌ی مناسب', 'Fit')} className="min-w-[48px]">{Math.round(zoom * 100)}%</Btn>
-          <Btn onClick={() => setZoom(z => Math.min(3, +(z + 0.25).toFixed(2)))} title={tx('بزرگ', 'Zoom in')}><ZoomIn className="w-3.5 h-3.5" /></Btn>
-        </div>
-        <div className="flex items-center gap-1">
-          <Btn active={guides.safe} onClick={() => setGuides(g => ({ ...g, safe: !g.safe }))} title={tx('ناحیه‌ی امن ۷۰٪', '70% safe zone')}><Frame className="w-3.5 h-3.5" /></Btn>
-          <Btn active={guides.time} onClick={() => setGuides(g => ({ ...g, time: !g.time }))} title={tx('جای برچسب مدت ویدیو', 'Video-length label zone')}><Clock className="w-3.5 h-3.5" /></Btn>
-        </div>
-        <label className="flex items-center gap-1 text-[11px] font-bold text-[var(--text2)]">
-          {tx('قسمت', 'Ep.')} #
-          <input value={meta.episode} onChange={e => setEpisode(e.target.value.replace(/[^\d۰-۹]/g, '').replace(/[۰-۹]/g, c => String(c.charCodeAt(0) - 0x06f0)))} className={`${inputCls} w-14 text-center`} dir="ltr" inputMode="numeric" placeholder="123" />
-        </label>
         <div className="ms-auto flex items-center gap-2 relative">
           {message && <span className="text-[11px] font-bold text-emerald-500 max-w-[420px] leading-4">{message}</span>}
           <Btn onClick={saveManual} active={dirty && !autosave} title={autosave ? tx('ذخیره (سیو خودکار روشنه)', 'Save (auto-save is on)') : tx('ذخیره‌ی دستی', 'Manual save')}>
@@ -960,6 +950,7 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
           </Btn>
           <Btn onClick={() => setTourOpen(true)} title={tx('راهنما', 'Help')}>
             <HelpCircle className="w-3.5 h-3.5" />
+            {tx('راهنما', 'Help')}
           </Btn>
           <span data-tour="export" className="inline-flex">
             <Btn onClick={() => exportAs('png')} className="!bg-violet-600 !text-white !border-violet-600 hover:!bg-violet-500 !px-3.5 !py-2" title={`${CW}×${CH}`}>
@@ -1067,9 +1058,37 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
               </div>
             </div>
           </div>
-          <div className="shrink-0 flex items-center gap-3 px-1 text-[10px] text-[var(--text3)]">
-            <span>{CW}×{CH}</span>
-            <span>{tx('فلش‌ها: جابه‌جایی • Shift: ۱۰ پیکسل • Alt: بدون چسبندگی • دابل‌کلیک روی متن: ویرایش • قاب حرفی: درگ = جابه‌جایی عکس داخل حرف (Shift = جابه‌جایی قاب)', 'Arrows: nudge • Shift: 10px • Alt: no snapping • Double-click text: edit • Letter frame: drag = move the picture inside (Shift = move the frame)')}</span>
+          <div className="shrink-0 flex flex-wrap items-center gap-2 px-1 text-[12px] text-[var(--text2)]">
+            <div className="flex items-center gap-1">
+              <Btn onClick={() => setZoom(z => Math.max(0.5, +(z - 0.25).toFixed(2)))} title={tx('کوچیک', 'Zoom out')}><ZoomOut className="w-3.5 h-3.5" /></Btn>
+              <Btn onClick={() => setZoom(1)} title={tx('اندازه‌ی مناسب', 'Fit')} className="min-w-[52px]">{Math.round(zoom * 100)}%</Btn>
+              <Btn onClick={() => setZoom(z => Math.min(3, +(z + 0.25).toFixed(2)))} title={tx('بزرگ', 'Zoom in')}><ZoomIn className="w-3.5 h-3.5" /></Btn>
+            </div>
+            <Btn active={guides.safe} onClick={() => setGuides(g => ({ ...g, safe: !g.safe }))} title={tx('ناحیه‌ی امن ۷۰٪', '70% safe zone')}>
+              <Frame className="w-3.5 h-3.5" />
+              {tx('ناحیه‌ی امن', 'Safe zone')}
+            </Btn>
+            <Btn active={guides.time} onClick={() => setGuides(g => ({ ...g, time: !g.time }))} title={tx('جای برچسب مدت ویدیو', 'Video-length label zone')}>
+              <Clock className="w-3.5 h-3.5" />
+              {tx('جای زمان ویدیو', 'Time label')}
+            </Btn>
+            <span
+              onPointerDown={() => setCompare(true)}
+              onPointerUp={() => setCompare(false)}
+              onPointerLeave={() => setCompare(false)}
+              onPointerCancel={() => setCompare(false)}
+              className="inline-flex"
+            >
+              <Btn active={compare} title={tx('نگه دار تا عکس بدون افکت رنگ رو ببینی', 'Hold to see the picture without colour effects')}>
+                <Eye className="w-3.5 h-3.5" />
+                {tx('نگه دار: عکس اصلی', 'Hold: original')}
+              </Btn>
+            </span>
+            <label className="flex items-center gap-1 font-bold">
+              {tx('قسمت', 'Ep.')} #
+              <input value={meta.episode} onChange={e => setEpisode(e.target.value.replace(/[^\d۰-۹]/g, '').replace(/[۰-۹]/g, c => String(c.charCodeAt(0) - 0x06f0)))} className={`${inputCls} w-14 text-center`} dir="ltr" inputMode="numeric" placeholder="123" />
+            </label>
+            <span className="text-[11px] text-[var(--text3)]" title={tx('فلش‌ها: جابه‌جایی • Shift: ۱۰ پیکسل • Alt: بدون چسبندگی • دابل‌کلیک روی متن: ویرایش', 'Arrows: nudge • Shift: 10px • Alt: no snapping • Double-click text: edit')}>{CW}×{CH}</span>
             <button type="button" onClick={() => setLeftOpen(v => !v)} className="ms-auto hover:text-violet-500 cursor-pointer">{leftOpen ? tx('بستن لایه‌ها', 'Hide layers') : tx('نمایش لایه‌ها', 'Show layers')}</button>
             <button type="button" onClick={() => setRightOpen(v => !v)} className="hover:text-violet-500 cursor-pointer">{rightOpen ? tx('بستن پنل', 'Hide panel') : tx('نمایش پنل', 'Show panel')}</button>
           </div>

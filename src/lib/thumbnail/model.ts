@@ -200,6 +200,17 @@ const baseOf = (name: string, x: number, y: number, w: number, h: number): Layer
 
 export const defaultFilters = (): ImageFilters => ({ brightness: 100, contrast: 100, saturate: 100, blur: 0, gray: 0 });
 
+/** One-click colour looks for pictures (they only set the existing filter sliders, so they stay fully editable). */
+export const IMAGE_LOOKS: { id: string; fa: string; en: string; f: ImageFilters }[] = [
+  { id: 'none', fa: 'بدون لوک', en: 'None', f: { brightness: 100, contrast: 100, saturate: 100, blur: 0, gray: 0 } },
+  { id: 'pop', fa: 'رنگ‌های زنده', en: 'Vivid', f: { brightness: 105, contrast: 115, saturate: 145, blur: 0, gray: 0 } },
+  { id: 'mc', fa: 'ماینکرافتی', en: 'Blocky pop', f: { brightness: 108, contrast: 122, saturate: 165, blur: 0, gray: 0 } },
+  { id: 'cine', fa: 'سینمایی تیره', en: 'Cinematic', f: { brightness: 92, contrast: 130, saturate: 110, blur: 0, gray: 0 } },
+  { id: 'bright', fa: 'روشن و شاد', en: 'Bright', f: { brightness: 116, contrast: 105, saturate: 125, blur: 0, gray: 0 } },
+  { id: 'soft', fa: 'ملایم', en: 'Soft', f: { brightness: 104, contrast: 94, saturate: 92, blur: 0, gray: 0 } },
+  { id: 'bw', fa: 'سیاه‌وسفید', en: 'Black & white', f: { brightness: 100, contrast: 125, saturate: 100, blur: 0, gray: 100 } }
+];
+
 export function newImage(assetId: string | null, w: number, h: number, name = 'عکس', placeholder = ''): ImageLayer {
   return {
     ...baseOf(name, (CW - w) / 2, (CH - h) / 2, w, h),

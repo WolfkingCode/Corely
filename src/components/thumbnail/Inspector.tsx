@@ -5,7 +5,7 @@
 
 import React from 'react';
 import { FlipHorizontal, ImagePlus, Plus, Trash2, Eraser } from 'lucide-react';
-import { Background, CellFx, FadeDir, FxMode, GRID_PRESETS, GridLayer, GridStyle, ImageLayer, Layer, ShapeLayer, TextLayer, THUMB_FONTS, Scene, VLine, HLine, gridCells, noFx, sortLines, CW, CH } from '../../lib/thumbnail/model';
+import { Background, CellFx, FadeDir, FxMode, GRID_PRESETS, GridLayer, GridStyle, IMAGE_LOOKS, ImageLayer, Layer, ShapeLayer, TextLayer, THUMB_FONTS, Scene, VLine, HLine, gridCells, noFx, sortLines, CW, CH } from '../../lib/thumbnail/model';
 import { Btn, ColorPick, Num, Row, Section, Seg, inputCls } from './ui';
 
 type Tx = (fa: string, en: string) => string;
@@ -331,21 +331,43 @@ export default function Inspector(props: InspectorProps) {
             </Btn>
             <Btn active={im.flipX} onClick={() => onPatch({ flipX: !im.flipX })} title={tx('برعکس کردن افقی', 'Flip horizontally')}>
               <FlipHorizontal className="w-3.5 h-3.5" />
+              {tx('برعکس', 'Flip')}
             </Btn>
           </div>
           <Num label={tx('زوم', 'Zoom')} value={im.zoom} min={1} max={4} step={0.05} onChange={v => onPatch({ zoom: v }, 'zoom')} />
-          <Num label={tx('جای افقی', 'Pan X')} value={im.ox} min={0} max={1} step={0.01} onChange={v => onPatch({ ox: v }, 'ox')} />
-          <Num label={tx('جای عمودی', 'Pan Y')} value={im.oy} min={0} max={1} step={0.01} onChange={v => onPatch({ oy: v }, 'oy')} />
-          <Num label={tx('گردی گوشه', 'Corners')} value={im.radius} min={0} max={200} onChange={v => onPatch({ radius: v }, 'rad')} />
-          <ColorPick label={tx('رنگ قاب', 'Border')} value={im.borderColor} onChange={v => onPatch({ borderColor: v })} />
-          <Num label={tx('ضخامت قاب', 'Border width')} value={im.borderWidth} min={0} max={40} onChange={v => onPatch({ borderWidth: v }, 'bw')} />
         </Section>
-        <Section title={tx('رنگ و افکت', 'Colour & effects')}>
+        <Section
+          title={tx('رنگ و نور', 'Colour & light')}
+          right={
+            <button type="button" onClick={() => onPatch({ filters: { ...IMAGE_LOOKS[0].f } }, 'look')} className="text-[11px] font-bold text-[var(--text3)] hover:text-violet-500 cursor-pointer">
+              {tx('برگردون به اصلی', 'Reset')}
+            </button>
+          }
+        >
+          <div className="text-[11px] text-[var(--text3)]">{tx('یه لوک رو بزن، بعد با اسلایدرها دقیق‌ترش کن.', 'Pick a look, then fine-tune with the sliders.')}</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {IMAGE_LOOKS.map(lk => {
+              const f = im.filters;
+              const on = f.brightness === lk.f.brightness && f.contrast === lk.f.contrast && f.saturate === lk.f.saturate && f.gray === lk.f.gray && f.blur === lk.f.blur;
+              return (
+                <Btn key={lk.id} active={on} onClick={() => onPatch({ filters: { ...lk.f } }, 'look')}>
+                  {isEn ? lk.en : lk.fa}
+                </Btn>
+              );
+            })}
+          </div>
           <Num label={tx('روشنایی', 'Brightness')} value={im.filters.brightness} min={30} max={200} onChange={v => setF('brightness', v)} />
           <Num label={tx('کنتراست', 'Contrast')} value={im.filters.contrast} min={30} max={220} onChange={v => setF('contrast', v)} />
           <Num label={tx('اشباع رنگ', 'Saturation')} value={im.filters.saturate} min={0} max={300} onChange={v => setF('saturate', v)} />
           <Num label={tx('سیاه‌وسفید', 'Grayscale')} value={im.filters.gray} min={0} max={100} onChange={v => setF('gray', v)} />
           <Num label={tx('تاری', 'Blur')} value={im.filters.blur} min={0} max={30} onChange={v => setF('blur', v)} />
+        </Section>
+        <Section title={tx('جای عکس و قاب', 'Position & border')}>
+          <Num label={tx('جای افقی', 'Pan X')} value={im.ox} min={0} max={1} step={0.01} onChange={v => onPatch({ ox: v }, 'ox')} />
+          <Num label={tx('جای عمودی', 'Pan Y')} value={im.oy} min={0} max={1} step={0.01} onChange={v => onPatch({ oy: v }, 'oy')} />
+          <Num label={tx('گردی گوشه', 'Corners')} value={im.radius} min={0} max={200} onChange={v => onPatch({ radius: v }, 'rad')} />
+          <ColorPick label={tx('رنگ قاب', 'Border')} value={im.borderColor} onChange={v => onPatch({ borderColor: v })} />
+          <Num label={tx('ضخامت قاب', 'Border width')} value={im.borderWidth} min={0} max={40} onChange={v => onPatch({ borderWidth: v }, 'bw')} />
         </Section>
         {common}
       </>
