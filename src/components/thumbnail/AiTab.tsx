@@ -3,17 +3,21 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
-import { Sparkles, Loader2, Eye, EyeOff, PanelBottomClose, Type, AlertCircle, CheckCircle2, XCircle, Wand2, Download, GitCompare } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Sparkles, Loader2, Eye, EyeOff, PanelBottomClose, Type, AlertCircle, CheckCircle2, XCircle, Wand2, Download, GitCompare, Copy, Check, Hammer } from 'lucide-react';
 import { CW, CH, Scene } from '../../lib/thumbnail/model';
 import { AssetMap, renderToCanvas } from '../../lib/thumbnail/render';
 import type { ProjectMeta } from '../../lib/thumbnail/store';
-import { AI_CANVAS, BlindResult, Critique, aiAvailable, aiBlindTest, aiConfigured, aiCritique, aiFixesRaw, aiTextIdeas, parseJson, toAiImage } from '../../lib/thumbnail/ai';
+import { AI_CANVAS, BlindResult, Critique, aiAvailable, aiBlindTest, aiConfigured, aiCritique, aiFixesFromCritique, aiFixesRaw, aiTextIdeas, parseJson, toAiImage } from '../../lib/thumbnail/ai';
+import { isFlatImportScene } from '../../lib/thumbnail/analysis';
 import { AiFix, describeFix, sceneForAi, validateFixes } from '../../lib/thumbnail/fixes';
 import { Btn, Section } from './ui';
 
 type Tx = (fa: string, en: string) => string;
-type Kind = 'critique' | 'notitle' | 'bottom' | 'ideas' | 'fix';
+type Kind = 'critique' | 'notitle' | 'bottom' | 'ideas' | 'fix' | 'build';
+
+/** An AI answer that takes longer than this is given up on (the button is released and the user can try again). */
+const AI_TIMEOUT_MS = 90_000;
 
 interface FixResult {
   summary: string;
@@ -49,6 +53,12 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
   const [ideas, setIdeas] = useState<string[]>([]);
   const [fixResult, setFixResult] = useState<FixResult | null>(null);
   const [note, setNote] = useState('');
+  const [notitleFlat, setNotitleFlat] = useState(false);
+  const [flatFixNote, setFlatFixNote] = useState(false);
+  const [lastFix, setLastFix] = useState<'fix' | 'build'>('fix');
+  const [copied, setCopied] = useState(false);
+  const flat = isFlatImportScene(scene);
+  const runId = useRef(0);
 
   const ready = aiAvailable() && aiConfigured();
   const finalImg = useMemo(() => {
@@ -61,13 +71,13 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
   }, [fixResult, scene, assets]);
   const canvas = () => renderToCanvas(scene, assets, CW, CH);
 
-  const run = async (kind: Kind) => {
-    setBusy(kind);
-    setError('');
-    setNote('');
-    try {
-      if (kind === 'fix') {
-        const raw = await aiFixesRaw(toAiImage(canvas()), meta, sceneForAi(scene));
+  /** Each branch does the slow AI call and returns a function that stores the result; it only runs if the call finished in time. */
+  const work = async (kind: Kind): Promise<() => Promise<void> | void> => {
+    if (kind === 'fix' || kind === 'build') {
+      const raw = kind === 'build' && critique
+        ? await aiFixesFromCritique(toAiImage(canvas()), meta, sceneForAi(scene), critique, flat)
+        : await aiFixesRaw(toAiImage(canvas()), meta, sceneForAi(scene), flat);
+      return async () => {
         const parsed = validateFixes(parseJson<unknown>(raw), scene);
         if (!parsed) throw new Error(tx('جواب هوش مصنوعی به شکل لیست اصلاحات قابل اجرا نبود؛ هیچ تغییری اعمال نشد. دوباره امتحان کن.', 'The AI answer was not a usable list of fixes; nothing was changed. Try again.'));
         if (parsed.fixes.length === 0) {
@@ -78,26 +88,76 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
         const lines = parsed.fixes.map(f => describeFix(f, scene, tx));
         const out = await onApplyFixes(parsed.fixes);
         if (out.applied === 0) throw new Error(tx('هیچ‌کدوم از اصلاحات اجرا نشد؛ چیزی عوض نشد.', 'None of the fixes could be applied; nothing was changed.'));
+        setLastFix(kind);
         setFixResult({ summary: parsed.summary, lines, rejected: parsed.rejected, versionName: out.versionName });
-      } else if (kind === 'critique') {
-        const r = await aiCritique(toAiImage(canvas()), meta);
+      };
+    }
+    if (kind === 'critique') {
+      const r = await aiCritique(toAiImage(canvas()), meta, flat);
+      return () => {
         if (!r) throw new Error(tx('جواب هوش مصنوعی قابل خوندن نبود؛ دوباره امتحان کن.', 'The AI answer could not be read; try again.'));
         setCritique(r);
-      } else if (kind === 'notitle' || kind === 'bottom') {
-        const r = await aiBlindTest(toAiImage(canvas(), kind === 'bottom'), meta, kind);
+      };
+    }
+    if (kind === 'notitle' || kind === 'bottom') {
+      const r = await aiBlindTest(toAiImage(canvas(), kind === 'bottom'), meta, kind, flat);
+      return () => {
         if (!r) throw new Error(tx('جواب هوش مصنوعی قابل خوندن نبود؛ دوباره امتحان کن.', 'The AI answer could not be read; try again.'));
+        if (kind === 'notitle') setNotitleFlat(flat);
         setBlind(b => ({ ...b, [kind]: r }));
-      } else {
-        const list = await aiTextIdeas(meta, toAiImage(canvas()));
-        if (!list.length) throw new Error(tx('ایده‌ای برنگشت؛ دوباره امتحان کن.', 'No ideas came back; try again.'));
-        setIdeas(list);
-      }
+      };
+    }
+    const list = await aiTextIdeas(meta, toAiImage(canvas()));
+    return () => {
+      if (!list.length) throw new Error(tx('ایده‌ای برنگشت؛ دوباره امتحان کن.', 'No ideas came back; try again.'));
+      setIdeas(list);
+    };
+  };
+
+  const run = async (kind: Kind) => {
+    const my = ++runId.current;
+    setBusy(kind);
+    setError('');
+    setNote('');
+    if (kind === 'fix' || kind === 'build') setFlatFixNote(flat);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), AI_TIMEOUT_MS);
+      });
+      const store = await Promise.race([work(kind), timeout]);
+      await store();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg === 'timeout' ? tx('پاسخ خیلی طول کشید؛ دوباره امتحان کن.', 'The answer took too long; try again.') : msg);
     } finally {
-      setBusy(null);
+      if (timer) clearTimeout(timer);
+      if (runId.current === my) setBusy(null);
     }
   };
+
+  const critiqueText = (c: Critique) => {
+    const out: string[] = [];
+    if (c.message) out.push(c.message);
+    if (c.scores) out.push(SCORE_LABELS.map(([k, fa, en]) => `${isEn ? en : fa}: ${Math.max(0, Math.min(10, Number(c.scores?.[k] ?? 0)))}/10`).join('\n'));
+    ([['strengths', 'نقطه‌های قوت', 'Strengths'], ['problems', 'مشکل‌ها', 'Problems'], ['suggestions', 'پیشنهادها', 'Suggestions']] as const).forEach(([k, fa, en]) => {
+      const list = c[k];
+      if (list && list.length) out.push(`${isEn ? en : fa}:\n${list.map(x => `- ${x}`).join('\n')}`);
+    });
+    return out.join('\n\n');
+  };
+  const copyCritique = async () => {
+    if (!critique) return;
+    try {
+      await navigator.clipboard.writeText(critiqueText(critique));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setError(tx('کپی نشد؛ متن رو با ماوس انتخاب و کپی کن.', 'Copy failed; select the text with the mouse and copy it.'));
+    }
+  };
+
+  const waiting = busy !== null ? <p className="text-[11px] text-[var(--text3)] leading-5">{tx('در حال بررسی… معمولاً چند ثانیه طول می‌کشه', 'Working… usually takes a few seconds')}</p> : null;
 
   const Blind = ({ r }: { r?: BlindResult }) =>
     r ? (
@@ -139,6 +199,7 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
         <Btn2 kind="notitle" icon={<EyeOff className="w-3.5 h-3.5" />} label={tx('تست بدون عنوان (AI)', 'No-title test (AI)')} />
         <Btn2 kind="bottom" icon={<PanelBottomClose className="w-3.5 h-3.5" />} label={tx('تست نیمه‌ی پایین (AI)', 'Bottom-half test (AI)')} />
         <Btn2 kind="ideas" icon={<Type className="w-3.5 h-3.5" />} label={tx('ایده‌ی متن برای تامنیل', 'Text ideas')} />
+        {busy !== null && busy !== 'fix' && busy !== 'build' && waiting}
         {error && <p className="text-[11px] text-red-400 leading-5">{error}</p>}
         {note && <p className="text-[11px] text-amber-500 leading-5">{note}</p>}
       </Section>
@@ -148,6 +209,8 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
           {tx('هوش مصنوعی یه لیست اصلاح دقیق (جابه‌جایی، اندازه، رنگ، متن، حذف، اضافه کردن) می‌ده و برنامه اعمالشون می‌کنه. نتیجه یه نسخه‌ی جدید می‌شه و نسخه‌ی فعلی همین‌طور سالم می‌مونه؛ با آن‌دو هم برمی‌گرده.', 'The AI returns an exact list of fixes (move, resize, recolour, text, delete, add) and the app applies them. The result becomes a new version; the current one stays untouched; Undo works too.')}
         </p>
         <Btn2 kind="fix" icon={<Wand2 className="w-3.5 h-3.5" />} label={tx('اعمال پیشنهادها', 'Apply suggestions')} />
+        {(busy === 'fix' || busy === 'build') && waiting}
+        {flat && flatFixNote && <p className="text-[11px] text-amber-500 leading-5">{tx('متن داخل تصویر قابل ویرایش نیست؛ فقط می‌تونی روش لایه‌ی جدید بذاری.', 'Text inside the picture cannot be edited; you can only add new layers on top of it.')}</p>}
         {fixResult && (
           <div className="space-y-2" data-testid="fix-result">
             {fixResult.summary && <p className="text-[11px] text-[var(--text)] leading-5">{fixResult.summary}</p>}
@@ -176,7 +239,16 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
       </Section>
 
       {critique && (
-        <Section title={tx('نقد هوش مصنوعی', 'AI critique')}>
+        <Section
+          title={tx('نقد هوش مصنوعی', 'AI critique')}
+          right={
+            <button type="button" onClick={copyCritique} className="flex items-center gap-1 text-[11px] font-bold text-[var(--text3)] hover:text-violet-500 cursor-pointer">
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? tx('کپی شد', 'Copied') : tx('کپی نقد', 'Copy critique')}
+            </button>
+          }
+        >
+          <div className="selectable space-y-2.5">
           {critique.message && (
             <p className="text-[11px] text-[var(--text)] leading-5 flex gap-1.5">
               <Eye className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
@@ -214,14 +286,21 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
               </div>
             ) : null
           )}
+          </div>
+          <Btn onClick={() => run('build')} disabled={!ready || busy !== null || !critique} className="w-full !justify-start !py-2">
+            {busy === 'build' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Hammer className="w-3.5 h-3.5" />}
+            {tx('ساختن تامنیل بر اساس این نقد', 'Build a thumbnail from this critique')}
+          </Btn>
+          {fixResult && lastFix === 'build' && <p className="text-[10px] text-[var(--text3)] leading-4">{tx('نسخه‌ی جدید ساخته شد؛ جزئیات توی بخش «اصلاح خودکار» بالاست.', 'A new version was made; the details are in the Auto-fix section above.')}</p>}
         </Section>
       )}
 
       {(blind.notitle || blind.bottom) && (
         <Section title={tx('نتیجه‌ی تست‌های AI', 'AI test results')}>
+          <div className="selectable space-y-2.5">
           {blind.notitle && (
             <>
-              <div className="text-[11px] font-black text-[var(--text)]">{tx('بدون عنوان', 'Without title')}</div>
+              <div className="text-[11px] font-black text-[var(--text)]">{notitleFlat ? tx('تست بدون عنوان (فقط تصویر، بدون توجه به متن)', 'No-title test (picture only, text ignored)') : tx('بدون عنوان', 'Without title')}</div>
               <Blind r={blind.notitle} />
             </>
           )}
@@ -231,12 +310,13 @@ export default function AiTab({ tx, isEn, scene, assets, meta, onAddText, onAppl
               <Blind r={blind.bottom} />
             </>
           )}
+          </div>
         </Section>
       )}
 
       {ideas.length > 0 && (
         <Section title={tx('ایده‌های متن (کلیک = اضافه به بوم)', 'Text ideas (click = add)')}>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="selectable flex flex-wrap gap-1.5">
             {ideas.map((t, i) => (
               <button key={i} type="button" onClick={() => onAddText(t)} className="px-2.5 py-1.5 rounded-xl bg-violet-500/15 hover:bg-violet-600 hover:text-white text-violet-300 text-[12px] font-bold transition cursor-pointer">
                 {t}

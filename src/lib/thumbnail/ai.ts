@@ -71,6 +71,11 @@ const SYSTEM = `تو یک طراح و استراتژیست حرفه‌ای تا�
 const ctxLine = (m: ProjectMeta) =>
   `اطلاعات ویدیو: عنوان: «${m.title || 'نامشخص'}» | موضوع/ژانر: «${m.niche || 'نامشخص'}» | پیام مورد نظر تامنیل: «${m.message || 'نامشخص'}»`;
 
+/** Added to the prompts when the thumbnail is a ready-made imported picture (see isFlatImportScene). */
+const FLAT_CRITIQUE = 'این تامنیل یک تصویر آماده‌ی واردشده است (مثلاً ساخته‌شده در فوتوشاپ)؛ متن داخل تصویر بخشی از خود تصویره و لایه‌ی جدا نداره. متن رو از روی خود تصویر بخون و قضاوت کن — خوانایی، کنتراست، اندازه و تعداد کلمات رو از روی همون چیزی که می‌بینی نمره بده، و نمره رو به‌خاطر نداشتن لایه‌ی متن کم نکن.';
+const FLAT_BLIND = 'عنوان داخل تصویر هست ولی نادیده‌ش بگیر؛ فقط از روی خود تصویر (سوژه، فضا، احساس) حدس بزن ویدیو درباره‌ی چیست.';
+const FLAT_FIX = 'لایه‌ی متنی قابل ویرایش وجود ندارد؛ متنِ داخل تصویر را نمی‌شود جابه‌جا، بزرگ یا رنگش را عوض کرد. فقط می‌توانی لایه‌ی جدید (متن یا شکل) روی تصویر اضافه کنی، یا خود لایه‌ی عکس را جابه‌جا/تغییر اندازه بدهی.';
+
 export interface Critique {
   message?: string;
   scores?: { clarity?: number; emotion?: number; contrast?: number; curiosity?: number; branding?: number };
@@ -78,10 +83,10 @@ export interface Critique {
   problems?: string[];
   suggestions?: string[];
 }
-export async function aiCritique(img: string, meta: ProjectMeta): Promise<Critique | null> {
+export async function aiCritique(img: string, meta: ProjectMeta, flat = false): Promise<Critique | null> {
   const text = await askAi(
     SYSTEM,
-    `${ctxLine(meta)}
+    `${ctxLine(meta)}${flat ? `\n${FLAT_CRITIQUE}` : ''}
 این تامنیل را نقد کن. JSON با این کلیدها:
 {"message":"در یک جمله بگو این تامنیل به نظرت چه چیزی را می‌رساند","scores":{"clarity":0-10,"emotion":0-10,"contrast":0-10,"curiosity":0-10,"branding":0-10},"strengths":["حداکثر ۳ نقطه قوت"],"problems":["حداکثر ۴ مشکل مشخص"],"suggestions":["حداکثر ۵ پیشنهاد اجرایی و دقیق، مثلاً کدام عنصر را کجا ببرم یا چه رنگی کنم"]}`,
     img
@@ -96,8 +101,8 @@ export interface BlindResult {
   fix?: string;
 }
 /** Shows the thumbnail without any title (or with the bottom half covered) and asks what the AI understands. */
-export async function aiBlindTest(img: string, meta: ProjectMeta, mode: 'notitle' | 'bottom'): Promise<BlindResult | null> {
-  const what = mode === 'notitle' ? 'این تامنیل بدون هیچ عنوانی نشان داده می‌شود.' : 'نیمه‌ی پایین این تامنیل با خاکستری پوشانده شده است (مثل وقتی برچسب‌ها و رابط یوتیوب آن را می‌پوشانند).';
+export async function aiBlindTest(img: string, meta: ProjectMeta, mode: 'notitle' | 'bottom', flat = false): Promise<BlindResult | null> {
+  const what = mode === 'notitle' ? (flat ? FLAT_BLIND : 'این تامنیل بدون هیچ عنوانی نشان داده می‌شود.') : 'نیمه‌ی پایین این تامنیل با خاکستری پوشانده شده است (مثل وقتی برچسب‌ها و رابط یوتیوب آن را می‌پوشانند).';
   const text = await askAi(
     SYSTEM,
     `${what}
@@ -154,15 +159,7 @@ JSON: {"score":0-100,"summary":"یک جمله","suggestions":[{"what":"تنظی�
 
 // ---------- apply the suggestions ----------
 
-/** Asks for machine-readable corrections for the current scene. Returns the raw text; the caller validates it (validateFixes). */
-export async function aiFixesRaw(img: string, meta: ProjectMeta, sceneJson: string): Promise<string> {
-  return askAi(
-    SYSTEM,
-    `${ctxLine(meta)}
-این تامنیل را بررسی کن و فقط اصلاحاتی که واقعاً لازم است را به صورت دستورهای قابل اجرا بده (حداکثر ۸ دستور).
-صحنه (لایه‌ها با شناسه، مختصات روی بوم ${CW}×${CH}):
-${sceneJson}
-دستورهای مجاز (فقط همین‌ها، id باید از لیست بالا باشد، رنگ‌ها فقط hex شش‌رقمی مثل #ffe14a):
+const FIX_OPS = `دستورهای مجاز (فقط همین‌ها، id باید از لیست بالا باشد، رنگ‌ها فقط hex شش‌رقمی مثل #ffe14a):
 {"op":"move","id":"...","x":عدد,"y":عدد}
 {"op":"resize","id":"...","w":عدد,"h":عدد}
 {"op":"color","id":"...","color":"#rrggbb"}   (رنگ متن یا رنگ شکل)
@@ -170,8 +167,36 @@ ${sceneJson}
 {"op":"delete","id":"..."}
 {"op":"addText","text":"...","x":عدد,"y":عدد,"size":عدد,"color":"#rrggbb"}
 {"op":"addShape","shape":"rect|rounded|ellipse|triangle|diamond|star|burst|arrow|ring|line","x":عدد,"y":عدد,"w":عدد,"h":عدد,"color":"#rrggbb"}
-خروجی: {"summary":"یک یا دو جمله: چه چیزهایی را درست کردی و چرا","fixes":[...]}
+خروجی: {"summary":"یک یا دو جمله: چه چیزهایی را درست کردی و چرا","fixes":[...]}`;
+
+/** Asks for machine-readable corrections for the current scene. Returns the raw text; the caller validates it (validateFixes). */
+export async function aiFixesRaw(img: string, meta: ProjectMeta, sceneJson: string, flat = false): Promise<string> {
+  return askAi(
+    SYSTEM,
+    `${ctxLine(meta)}${flat ? `\n${FLAT_FIX}` : ''}
+این تامنیل را بررسی کن و فقط اصلاحاتی که واقعاً لازم است را به صورت دستورهای قابل اجرا بده (حداکثر ۸ دستور).
+صحنه (لایه‌ها با شناسه، مختصات روی بوم ${CW}×${CH}):
+${sceneJson}
+${FIX_OPS}
 اگر چیزی لازم نیست اصلاح شود، fixes را آرایه‌ی خالی بگذار. هیچ چیز را حدس نزن.`,
+    img
+  );
+}
+
+/** Same commands as aiFixesRaw, but built from the critique the user has just read (instead of looking for problems from scratch). */
+export async function aiFixesFromCritique(img: string, meta: ProjectMeta, sceneJson: string, critique: Critique, flat = false): Promise<string> {
+  const list = (t: string, a?: string[]) => (a && a.length ? `${t}:\n${a.map(x => `- ${x}`).join('\n')}\n` : '');
+  const text = `${critique.message ? `پیام: ${critique.message}\n` : ''}${list('نقطه‌های قوت', critique.strengths)}${list('مشکل‌ها', critique.problems)}${list('پیشنهادها', critique.suggestions)}`;
+  return askAi(
+    SYSTEM,
+    `${ctxLine(meta)}${flat ? `\n${FLAT_FIX}` : ''}
+این نقدی است که قبلاً برای همین تامنیل نوشته شد:
+${text}
+بر اساس همین نقد، پیشنهادهای قابل اجرا را به صورت دستورهای قابل اجرا بده تا تامنیل بهتر شود (حداکثر ۸ دستور). فقط چیزهایی را اجرا کن که با دستورهای مجاز ممکن است؛ بقیه را نادیده بگیر.
+صحنه (لایه‌ها با شناسه، مختصات روی بوم ${CW}×${CH}):
+${sceneJson}
+${FIX_OPS}
+اگر هیچ‌کدام از پیشنهادها با دستورهای مجاز قابل اجرا نیست، fixes را آرایه‌ی خالی بگذار. هیچ چیز را حدس نزن.`,
     img
   );
 }

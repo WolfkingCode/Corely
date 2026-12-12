@@ -54,6 +54,26 @@ export function keyElements(scene: Scene): Element[] {
   return out;
 }
 
+/**
+ * A "ready-made" imported thumbnail: no text layer at all and exactly one picture layer that covers (almost) the whole canvas.
+ * Any text on it is baked into the picture, so the layer-based checks cannot see it. Used by the checks, the AI critique,
+ * the no-title test and the auto-fix, so all of them agree on what "flat" means.
+ */
+export function isFlatImportScene(scene: Scene): boolean {
+  let pictures = 0;
+  for (const l of scene.layers) {
+    if (!l.visible) continue;
+    if (l.kind === 'text' && l.text.trim()) return false;
+    if (l.kind === 'image' && l.assetId && l.assetId !== LOGO_ASSET_ID) {
+      pictures++;
+      const w = Math.min(l.x + l.w, CW) - Math.max(l.x, 0);
+      const h = Math.min(l.y + l.h, CH) - Math.max(l.y, 0);
+      if (w <= 0 || h <= 0 || (w * h) / (CW * CH) < 0.9) return false;
+    }
+  }
+  return pictures === 1;
+}
+
 function overlapArea(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) {
   const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
   const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
@@ -122,6 +142,11 @@ export function runChecks(scene: Scene, assets: AssetMap, meta: ProjectMeta, isE
   const texts = els.filter(e => e.role === 'text');
   const nameOf = (l: Layer) => (l.kind === 'text' ? l.text.split('\n')[0].trim().slice(0, 16) || l.name : l.name || l.kind);
   const results: CheckResult[] = [];
+  const flat = isFlatImportScene(scene);
+  const flatMsg = tr(
+    'این تامنیل یک تصویر آماده‌ست؛ متن داخل تصویر ساخته شده و لایه‌ی جدا ندارد — این چک روی لایه کار نمی‌کند؛ نقد کامل را از بخش هوش مصنوعی بگیر.',
+    'This thumbnail is a ready-made image; its text is baked into the picture and has no separate layer — this check works on layers, so it cannot measure it. Get the full critique from the AI tab.'
+  );
 
   // 1) bottom half
   {
@@ -168,6 +193,7 @@ export function runChecks(scene: Scene, assets: AssetMap, meta: ProjectMeta, isE
     const items: CheckItem[] = [];
     const fixes: Fix[] = [];
     let minPx = Infinity;
+    if (flat) return { items: [{ status: 'info', text: flatMsg }] as CheckItem[], fixes, minPx };
     for (const e of texts) {
       const t = e.layer as TextLayer;
       const px = textPxAt(t, 168);
@@ -192,7 +218,8 @@ export function runChecks(scene: Scene, assets: AssetMap, meta: ProjectMeta, isE
   {
     const items: CheckItem[] = [];
     const fixes: Fix[] = [];
-    if (texts.length === 0) items.push({ status: 'info', text: tr('متنی برای سنجش نیست.', 'There is no text to measure.') });
+    if (flat) items.push({ status: 'info', text: flatMsg });
+    else if (texts.length === 0) items.push({ status: 'info', text: tr('متنی برای سنجش نیست.', 'There is no text to measure.') });
     else {
       const hide = new Set(texts.map(e => e.layer.id));
       let ctx: CanvasRenderingContext2D | null = null;
@@ -249,7 +276,7 @@ export function runChecks(scene: Scene, assets: AssetMap, meta: ProjectMeta, isE
       }
     }
     const st = worst(items.map(i => i.status));
-    results.push({ id: 'contrast', status: st, summary: st === 'ok' ? tr('متن‌ها روی تصویر خوانا هستن', 'Text is readable on the picture') : tr('کنتراست بعضی متن‌ها ضعیفه', 'Some text has weak contrast'), items, fixes: dedupe(fixes) });
+    results.push({ id: 'contrast', status: st, summary: flat ? tr('روی تصویر آماده سنجیده نمی‌شه', 'Not measured on a ready-made image') : st === 'ok' ? tr('متن‌ها روی تصویر خوانا هستن', 'Text is readable on the picture') : tr('کنتراست بعضی متن‌ها ضعیفه', 'Some text has weak contrast'), items, fixes: dedupe(fixes) });
   }
 
   // 5) timestamp corner
@@ -270,13 +297,14 @@ export function runChecks(scene: Scene, assets: AssetMap, meta: ProjectMeta, isE
     results.push({ id: 'timestamp', status: worst(items.map(i => i.status)), summary: items.some(i => i.status === 'bad') ? tr('چیز مهمی زیر برچسب مدته', 'Something important is under the label') : tr('گوشه‌ی برچسب مدت امنه', 'The label corner is safe'), items, fixes });
   }
 
-  results.push({ id: 'small', status: smallStatus, summary: smallStatus === 'ok' ? tr('توی سایز کوچیک هم خونده می‌شه', 'Still readable when small') : tr('توی سایز کوچیک مشکل داره', 'Has problems when small'), items: smallInfo.items, fixes: smallInfo.fixes });
+  results.push({ id: 'small', status: smallStatus, summary: flat ? tr('روی تصویر آماده سنجیده نمی‌شه', 'Not measured on a ready-made image') : smallStatus === 'ok' ? tr('توی سایز کوچیک هم خونده می‌شه', 'Still readable when small') : tr('توی سایز کوچیک مشکل داره', 'Has problems when small'), items: smallInfo.items, fixes: smallInfo.fixes });
 
   // 3) without the title
   {
     const items: CheckItem[] = [];
     const total = texts.reduce((n, e) => n + wordCount((e.layer as TextLayer).text), 0);
-    if (texts.length === 0) items.push({ status: 'info', text: tr('بدون عنوان، فقط خود تصویر پیام رو می‌ده. برای قضاوتش «بررسی با هوش مصنوعی» رو بزن.', 'Without a title only the picture carries the message. Use the AI check to judge it.') });
+    if (flat) items.push({ status: 'info', text: flatMsg });
+    else if (texts.length === 0) items.push({ status: 'info', text: tr('بدون عنوان، فقط خود تصویر پیام رو می‌ده. برای قضاوتش «بررسی با هوش مصنوعی» رو بزن.', 'Without a title only the picture carries the message. Use the AI check to judge it.') });
     else {
       items.push({ status: total <= 5 ? 'ok' : 'warn', text: tr(`روی تامنیل ${total} کلمه هست${total <= 5 ? '؛ کوتاه و مناسبه.' : '؛ برای بدون‌عنوان زیاده.'}`, `The thumbnail has ${total} words${total <= 5 ? '; short, good.' : '; too many for no-title.'}`) });
       if (smallInfo.minPx < 7) items.push({ status: 'bad', text: tr('متن توی سایز کوچیک خونده نمی‌شه، پس بدون عنوان پیامی نمی‌مونه.', 'Text is unreadable when small, so no message is left without the title.') });

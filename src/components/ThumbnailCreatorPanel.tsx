@@ -109,6 +109,7 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
   const [projectsKey, setProjectsKey] = useState(0);
   const [boxSize, setBoxSize] = useState({ w: 800, h: 450 });
   const [compare, setCompare] = useState(false);
+  const [aiKey, setAiKey] = useState(0);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
 
@@ -799,6 +800,7 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
     setMeta({ ...emptyMeta(), ...rec.meta });
     setName(rec.name);
     setProjectId(id);
+    setAiKey(k => k + 1);
     dirtyRef.current = false;
     setDirty(false);
     setSelId(null);
@@ -815,6 +817,7 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
     setMeta(emptyMeta());
     setName(tx('تامنیل جدید', 'New thumbnail'));
     setProjectId(uid('proj'));
+    setAiKey(k => k + 1);
     dirtyRef.current = false;
     setDirty(false);
     setSelId(null);
@@ -912,6 +915,14 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
     { id: 'ai', fa: 'هوش مصنوعی', en: 'AI', icon: <Bot className="w-3.5 h-3.5" /> }
   ];
   void histTick;
+  // The tabs stay mounted (hidden) so a running AI request and its result survive switching tabs.
+  // The checks tab is created on first visit and, while hidden, keeps its last scene so it does not recompute on every edit.
+  const checksSeen = useRef(false);
+  const checksView = useRef({ scene, tick });
+  if (tab === 'checks') {
+    checksSeen.current = true;
+    checksView.current = { scene, tick };
+  }
 
   return (
     <div className="h-full min-h-[560px] flex flex-col gap-3 p-1 sm:p-2 overflow-hidden" data-testid="thumb-panel">
@@ -1095,8 +1106,8 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
         </div>
 
         {/* right: inspector / checks / ai */}
-        {rightOpen && (
-          <div className="w-[292px] shrink-0 flex flex-col min-h-0 gap-2">
+        {(
+          <div className={`w-[292px] shrink-0 flex-col min-h-0 gap-2 ${rightOpen ? 'flex' : 'hidden'}`}>
             <div className="shrink-0 grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[var(--card-bg)] border border-[var(--border)]">
               {tabs.map(t => (
                 <button key={t.id} type="button" data-tour={`tab-${t.id}`} onClick={() => setTab(t.id)} className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-black transition cursor-pointer ${tab === t.id ? 'bg-violet-600 text-white' : 'text-[var(--text2)] hover:text-violet-500'}`} data-testid={`tab-${t.id}`}>
@@ -1106,7 +1117,7 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
               ))}
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden space-y-3 pe-1">
-              {tab === 'props' && (
+              <div className={tab === 'props' ? 'space-y-3' : 'hidden'}>
                 <Inspector
                   tx={tx}
                   isEn={isEn}
@@ -1121,9 +1132,9 @@ export default function ThumbnailCreatorPanel({ settings }: { settings: AppSetti
                   onReplaceImage={() => pickImage('replace')}
                   textRef={textRef}
                 />
-              )}
-              {tab === 'checks' && <ChecksPanel tx={tx} isEn={isEn} scene={scene} assets={assetsRef.current} tick={tick} meta={meta} onMeta={p => { setMeta(m => ({ ...m, ...p })); markDirty(); }} onFix={applyFix} onOpenMockups={() => setMockups(true)} />}
-              {tab === 'ai' && <AiTab tx={tx} isEn={isEn} scene={scene} assets={assetsRef.current} meta={meta} onAddText={addText} onApplyFixes={applyAi} onExport={() => exportAs('png')} onOpenVersions={() => setProjectsOpen(true)} />}
+              </div>
+              {checksSeen.current && <div className={tab === 'checks' ? 'space-y-3' : 'hidden'}><ChecksPanel tx={tx} isEn={isEn} scene={checksView.current.scene} assets={assetsRef.current} tick={checksView.current.tick} meta={meta} onMeta={p => { setMeta(m => ({ ...m, ...p })); markDirty(); }} onFix={applyFix} onOpenMockups={() => setMockups(true)} /></div>}
+              <div className={tab === 'ai' ? 'space-y-3' : 'hidden'}><AiTab key={aiKey} tx={tx} isEn={isEn} scene={scene} assets={assetsRef.current} meta={meta} onAddText={addText} onApplyFixes={applyAi} onExport={() => exportAs('png')} onOpenVersions={() => setProjectsOpen(true)} /></div>
             </div>
           </div>
         )}
